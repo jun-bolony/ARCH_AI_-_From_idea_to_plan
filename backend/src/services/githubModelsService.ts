@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import type { ChatMessage } from '../types/chat';
 
 const client = new OpenAI({
   baseURL: 'https://models.inference.ai.azure.com',
@@ -6,9 +7,9 @@ const client = new OpenAI({
 });
 
 export async function* streamChatCompletion(
-  messages: { role: string; content: string }[],
+  messages: ChatMessage[],
   model: string = 'gpt-4o'
-) {
+): AsyncGenerator<string> {
   const stream = await client.chat.completions.create({
     model,
     messages,
