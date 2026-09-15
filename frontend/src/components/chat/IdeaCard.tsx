@@ -13,6 +13,10 @@
 // vertical scrollbar, so a very long AI response does not push the
 // rest of the chat out of view. Tables inside the card keep their
 // horizontal scroll behaviour via TableContainer.
+//
+// Note: this MUI version does not accept system props such as
+// "alignItems" directly on <Stack>. Layout props that are not part of
+// StackOwnProps must be passed through the "sx" prop instead.
 import { memo } from 'react';
 import type { ReactNode } from 'react';
 import {
@@ -50,7 +54,11 @@ interface SectionHeaderProps {
 }
 
 const SectionHeader = ({ icon, title }: SectionHeaderProps) => (
-  <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+  <Stack
+    direction="row"
+    spacing={1}
+    sx={{ mb: 1, alignItems: 'center' }}
+  >
     {icon}
     <Typography
       variant="subtitle2"
@@ -263,7 +271,7 @@ function IdeaCardComponent({ plan }: IdeaCardProps) {
                       key={`${risk.title}-${idx}`}
                       direction="row"
                       spacing={1}
-                      alignItems="flex-start"
+                      sx={{ alignItems: 'flex-start' }}
                     >
                       <WarningAmberOutlinedIcon
                         fontSize="small"
