@@ -27,6 +27,74 @@ export interface ApiResponse<T = unknown> {
   message?: string;
 }
 
+// ---------------------------------------------------------------------------
+// Structured project response (Stage 4, generalized in Stage 5/6).
+//
+// The assistant may reply in one of two modes, discriminated by "kind":
+//   - "plan"   : structured development plan for a project idea
+//   - "answer" : free-form Markdown reply (definitions, follow-ups, etc.)
+//
+// The "plan" shape is intentionally minimal:
+//   - "summary", "stack" and "risks" are mandatory;
+//   - everything between "stack" and "risks" is a dynamic array of
+//     "sections" whose titles and content the model chooses per project.
+//
+// If parsing fails entirely, the raw content is rendered as Markdown.
+// ---------------------------------------------------------------------------
+
+export interface ProjectStackOption {
+  name: string;
+  note: string;
+}
+
+export interface ProjectStackArea {
+  area: string;
+  options: ProjectStackOption[];
+}
+
+export interface ProjectTableSection {
+  title: string;
+  type: 'table';
+  columns: string[];
+  rows: string[][];
+}
+
+export interface ProjectListItem {
+  title: string;
+  description?: string;
+}
+
+export interface ProjectListSection {
+  title: string;
+  type: 'list';
+  items: ProjectListItem[];
+}
+
+export type ProjectSection = ProjectTableSection | ProjectListSection;
+
+export type ProjectPlanRiskSeverity = 'low' | 'medium' | 'high';
+
+export interface ProjectPlanRisk {
+  title: string;
+  description?: string;
+  severity?: ProjectPlanRiskSeverity;
+}
+
+export interface ProjectPlan {
+  kind: 'plan';
+  summary: string;
+  stack: ProjectStackArea[];
+  sections: ProjectSection[];
+  risks: ProjectPlanRisk[];
+}
+
+export interface ProjectAnswer {
+  kind: 'answer';
+  text: string;
+}
+
+export type ProjectResponse = ProjectPlan | ProjectAnswer;
+
 // Available models grouped by provider.
 // Kept in sync with backend/src/config/aiProviders.ts.
 //

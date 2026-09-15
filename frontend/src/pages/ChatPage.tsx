@@ -1,5 +1,15 @@
 // Main chat page: message feed, model selector, input, streaming state,
 // and error surface.
+//
+// Response dispatch:
+//   - "plan"   -> structured IdeaCard
+//   - "answer" -> rendered as a normal assistant Markdown message
+//   - unparsed -> rendered as a normal assistant Markdown message
+//
+// While a message is streaming, it is always rendered as a normal
+// ChatMessage (raw text). After streaming completes it is parsed and,
+// if a structured response is recognized, replaced with the appropriate
+// card.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box,
@@ -14,10 +24,13 @@ import {
 import type { SelectChangeEvent } from '@mui/material';
 import ChatInput from '../components/chat/ChatInput';
 import ChatMessage from '../components/chat/ChatMessage';
+import IdeaCard from '../components/chat/IdeaCard';
 import ErrorSnackbar from '../components/common/ErrorSnackbar';
 import { streamChat } from '../services/api';
 import { AVAILABLE_MODELS } from '../types/chat';
 import type { ChatApiMessage, UIMessage } from '../types/chat';
+import { parseProjectResponse } from '../utils/parseProjectPlan';
+import { ARCHITECT_SYSTEM_PROMPT } from '../constants/systemPrompt';
 
 const generateId = (): string =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
@@ -64,6 +77,7 @@ function ChatPage() {
       };
 
       const conversationForApi: ChatApiMessage[] = [
+        { role: 'system', content: ARCHITECT_SYSTEM_PROMPT },
         ...messages.map(
           (m): ChatApiMessage => ({ role: m.role, content: m.content }),
         ),
@@ -177,13 +191,27 @@ function ChatPage() {
           >
             <Typography variant="body1" color="text.secondary">
               Describe your project idea to receive a structured development
-              plan.
+              plan, or ask a technical question.
             </Typography>
           </Box>
         ) : (
-          messages.map((message) => (
-            <ChatMessage key={message.id} message={message} />
-          ))
+          messages.map((message) => {
+            if (message.role === 'assistant' && !message.isStreaming) {
+              const parsed = parseProjectResponse(message.content);
+              if (parsed?.kind === 'plan') {
+                return <IdeaCard key={message.id} plan={parsed} />;
+              }
+              if (parsed?.kind === 'answer') {
+                return (
+                  <ChatMessage
+                    key={message.id}
+                    message={{ ...message, content: parsed.text }}
+                  />
+                );
+              }
+            }
+            return <ChatMessage key={message.id} message={message} />;
+          })
         )}
       </Paper>
 
