@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { streamChatCompletion } from '../services/githubModelsService';
+import { streamChatCompletion } from '../services/aiService';
 import { asyncHandler } from '../utils/asyncHandler';
 import type { ChatRequest } from '../types/chat';
 

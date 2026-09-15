@@ -1,15 +1,23 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import dotenv from 'dotenv';
 import chatRoutes from './routes/chatRoutes';
 import { errorHandler } from './middleware/errorHandler';
 import { rateLimiter } from './middleware/rateLimiter';
 
-dotenv.config();
-
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Validate that at least one AI provider key is present.
+const hasGoogleKey = Boolean(process.env.GOOGLE_API_KEY);
+const hasGroqKey = Boolean(process.env.GROQ_API_KEY);
+
+if (!hasGoogleKey && !hasGroqKey) {
+  throw new Error(
+    'At least one AI provider API key must be defined: GOOGLE_API_KEY or GROQ_API_KEY.'
+  );
+}
 
 app.use(helmet());
 app.use(cors({

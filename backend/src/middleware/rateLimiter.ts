@@ -1,8 +1,11 @@
 import rateLimit from 'express-rate-limit';
 
+// General limiter for all API endpoints.
+// 100 requests per 15 minutes per IP keeps us well below
+// the free-tier limits of both Google (15 RPM) and Groq (30 RPM).
 export const rateLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100,                  // 100 requests per window per IP
+  windowMs: 15 * 60 * 1000,
+  max: 100,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -11,6 +14,7 @@ export const rateLimiter = rateLimit({
   },
 });
 
+// Stricter limiter for future authentication endpoints.
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
