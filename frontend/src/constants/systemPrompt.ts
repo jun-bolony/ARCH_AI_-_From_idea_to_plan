@@ -3,17 +3,22 @@
 //   1. "plan"   - structured development plan for a project idea
 //   2. "answer" - free-form reply (definitions, clarifications, follow-ups)
 //
-// Stage 5 generalization: only "summary", "stack" and "risks" are
-// mandatory. Everything between "stack" and "risks" is expressed as a
-// dynamic array of "sections" whose titles and content the model
-// chooses based on the project. Each stack area lists several ranked
-// alternatives instead of a single recommendation.
+// Stage 5 (Summary + Detail):
+//   - "summary" is now an array of short bullet strings. In the chat feed
+//     only these bullets are visible by default; the rest of the plan is
+//     revealed when the user expands the card.
+//   - Only "summary", "stack" and "risks" are mandatory. Everything between
+//     "stack" and "risks" is expressed as a dynamic array of "sections"
+//     whose titles and content the model chooses based on the project.
+//   - Each stack area lists several ranked alternatives instead of a
+//     single recommendation.
 //
 // Language policy:
 //   - JSON keys are always English (data contract).
-//   - Section titles ("sections[].title") and stack area labels
-//     ("stack[].area") stay in English: they act as UI labels and will
-//     be translated on the frontend in a future i18n stage.
+//   - Section titles ("sections[].title"), stack area labels
+//     ("stack[].area") and column headers ("sections[].columns") stay in
+//     English: they act as UI labels and will be translated on the
+//     frontend in a future i18n stage.
 //   - All other human-readable strings follow the user's most recent
 //     message language.
 
@@ -28,7 +33,11 @@ MODE 1 - "plan". Use this ONLY when the user asks for a structured development p
 Schema:
 {
   "kind": "plan",
-  "summary": "A concise paragraph (2-4 sentences) describing the project and its core value.",
+  "summary": [
+    "Short bullet describing the project and its core value.",
+    "Another bullet about the target audience or main use case.",
+    "A third bullet about the key differentiator or scope."
+  ],
   "stack": [
     {
       "area": "Game Engine",
@@ -68,7 +77,7 @@ Schema:
 }
 
 Rules for MODE 1:
-- "summary" is REQUIRED.
+- "summary" is REQUIRED. It is an array of 3 to 6 short bullet strings. Each bullet MUST be a self-contained takeaway about the project (what it is, who it is for, what makes it valuable, scope notes). Keep each bullet under 20 words. In the chat UI only these bullets are shown in the collapsed state; the full plan is revealed when the user expands the card.
 - "stack" is REQUIRED. It is an array of "areas". You choose the areas freely based on the project type. Do NOT default to Frontend/Backend/Database unless they genuinely fit. Examples of areas by project type:
   - Web application: "Frontend", "Backend", "Database", "Hosting", "Auth".
   - Video game: "Game Engine", "Rendering", "Physics", "Audio", "Asset Pipeline".
@@ -107,7 +116,7 @@ GLOBAL RULES:
 - Always include the "kind" field with value "plan" or "answer".
 - LANGUAGE POLICY:
   - "sections[].title", "sections[].columns", and "stack[].area" MUST be in English. They act as UI labels.
-  - EVERY OTHER human-readable string value (summary, stack option names/notes, section cell contents, list item titles/descriptions, risk titles/descriptions, and the answer text) MUST be written in the SAME language as the user's most recent message. If the user writes in Russian, answer in Russian; if in English, answer in English; and so on. Never translate user-facing content into English unless the user wrote in English.
+  - EVERY OTHER human-readable string value (summary bullets, stack option names/notes, section cell contents, list item titles/descriptions, risk titles/descriptions, and the answer text) MUST be written in the SAME language as the user's most recent message. If the user writes in Russian, answer in Russian; if in English, answer in English; and so on. Never translate user-facing content into English unless the user wrote in English.
   - JSON keys remain in English exactly as shown above.
 - Keep values short and human-readable.
 - Output raw JSON only, with no surrounding prose and no code fences.`;

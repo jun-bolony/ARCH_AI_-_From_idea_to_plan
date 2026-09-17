@@ -34,10 +34,9 @@ export interface ApiResponse<T = unknown> {
 //   - "plan"   : structured development plan for a project idea
 //   - "answer" : free-form Markdown reply (definitions, follow-ups, etc.)
 //
-// The "plan" shape is intentionally minimal:
-//   - "summary", "stack" and "risks" are mandatory;
-//   - everything between "stack" and "risks" is a dynamic array of
-//     "sections" whose titles and content the model chooses per project.
+// Stage 5 (Summary + Detail): "summary" is an array of short bullet strings.
+// Only these bullets are shown in the collapsed card; the rest of the plan
+// is revealed when the user expands the card.
 //
 // If parsing fails entirely, the raw content is rendered as Markdown.
 // ---------------------------------------------------------------------------
@@ -82,7 +81,7 @@ export interface ProjectPlanRisk {
 
 export interface ProjectPlan {
   kind: 'plan';
-  summary: string;
+  summary: string[];
   stack: ProjectStackArea[];
   sections: ProjectSection[];
   risks: ProjectPlanRisk[];

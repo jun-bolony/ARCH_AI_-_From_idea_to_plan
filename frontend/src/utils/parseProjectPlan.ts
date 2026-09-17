@@ -6,7 +6,9 @@
 //   - omit the "kind" discriminator,
 //   - return legacy shapes for "stack" (an object with frontend/backend/db,
 //     or an array of { area, recommendation }) and legacy top-level
-//     "entities"/"endpoints" arrays.
+//     "entities"/"endpoints" arrays,
+//   - return "summary" as a single paragraph string instead of an array
+//     of bullets (legacy Stage 4 shape).
 //
 // This module:
 //   1. Extracts the first plausible JSON object from the raw text.
@@ -15,7 +17,8 @@
 //   3. Normalizes stack shapes into ProjectStackArea[].
 //   4. Normalizes dynamic sections; converts legacy entities/endpoints
 //      into table sections when "sections" is absent.
-//   5. Returns null when the content cannot be interpreted at all,
+//   5. Normalizes "summary" into a string[] (Stage 5 bullet list).
+//   6. Returns null when the content cannot be interpreted at all,
 //      so the caller can fall back to plain Markdown rendering.
 
 import type {
@@ -37,6 +40,31 @@ const isString = (value: unknown): value is string =>
 
 const toStringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter(isString) : [];
+
+// ---------------------------------------------------------------------------
+// Summary parsing (Stage 5)
+// ---------------------------------------------------------------------------
+
+// Accepts:
+//   1. New shape: array of bullet strings.
+//   2. Legacy shape: a single paragraph string. Split by line breaks and
+//      bullet prefixes so it still renders as a bullet list.
+function parseSummary(value: unknown): string[] | null {
+  if (Array.isArray(value)) {
+    const bullets = value.filter(isString);
+    return bullets.length > 0 ? bullets : null;
+  }
+
+  if (isString(value)) {
+    const lines = value
+      .split(/\r?\n+/)
+      .map((line) => line.replace(/^[\s\-*•]+/, '').trim())
+      .filter((line) => line.length > 0);
+    return lines.length > 0 ? lines : [value];
+  }
+
+  return null;
+}
 
 // ---------------------------------------------------------------------------
 // Stack parsing
@@ -381,7 +409,8 @@ function parseAnswer(candidate: Record<string, unknown>): ProjectAnswer | null {
 }
 
 function parsePlan(candidate: Record<string, unknown>): ProjectPlan | null {
-  if (!isString(candidate.summary)) {
+  const summary = parseSummary(candidate.summary);
+  if (!summary) {
     return null;
   }
 
@@ -399,7 +428,7 @@ function parsePlan(candidate: Record<string, unknown>): ProjectPlan | null {
 
   return {
     kind: 'plan',
-    summary: candidate.summary,
+    summary,
     stack,
     sections,
     risks: parseRisks(candidate.risks),
