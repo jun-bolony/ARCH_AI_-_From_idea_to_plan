@@ -16,6 +16,13 @@
 //   - A search box filters messages by keyword across the FULL message
 //     content (including text hidden inside collapsed plan cards).
 //
+// Stage 6 (Local persistence and privacy):
+//   - The chat history is persisted to sessionStorage under the key
+//     "ai-chat-history" and restored on mount. It is never sent to the
+//     server for storage.
+//   - A "Clear history" action wipes the session after confirmation.
+//   - An informational banner reminds the user that data is tab-local.
+//
 // MUI v9 notes:
 //   - TextField no longer accepts the legacy "inputProps" / "InputProps"
 //     props; they were unified into a single "slotProps" object with
@@ -24,9 +31,15 @@
 //     through "sx", not as direct props.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Box,
   Button,
   Container,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   FormControl,
   InputAdornment,
   InputLabel,
@@ -37,6 +50,8 @@ import {
   Typography,
 } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material';
+import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
@@ -52,6 +67,11 @@ import type {
   UIMessage,
 } from '../types/chat';
 import { parseProjectResponse } from '../utils/parseProjectPlan';
+import {
+  clearHistory,
+  loadHistory,
+  saveHistory,
+} from '../utils/sessionStorage';
 import { ARCHITECT_SYSTEM_PROMPT } from '../constants/systemPrompt';
 
 const generateId = (): string =>
@@ -63,7 +83,7 @@ interface RenderedMessage {
 }
 
 function ChatPage() {
-  const [messages, setMessages] = useState<UIMessage[]>([]);
+  const [messages, setMessages] = useState<UIMessage[]>(() => loadHistory());
   const [isStreaming, setIsStreaming] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [selectedModel, setSelectedModel] = useState<string>(
@@ -71,6 +91,7 @@ function ChatPage() {
   );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
+  const [isClearDialogOpen, setIsClearDialogOpen] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -80,12 +101,38 @@ function ChatPage() {
     }
   }, [messages]);
 
+  // Persist the chat history to sessionStorage on every settled change.
+  // Persistence is skipped while a response is streaming so the incomplete
+  // assistant placeholder is never written to storage. The final write
+  // happens when the stream finishes and isStreaming flips back to false.
+  useEffect(() => {
+    if (!isStreaming) {
+      saveHistory(messages);
+    }
+  }, [messages, isStreaming]);
+
   const handleModelChange = useCallback(
     (event: SelectChangeEvent<string>): void => {
       setSelectedModel(event.target.value);
     },
     [],
   );
+
+  const handleOpenClearDialog = useCallback((): void => {
+    setIsClearDialogOpen(true);
+  }, []);
+
+  const handleCloseClearDialog = useCallback((): void => {
+    setIsClearDialogOpen(false);
+  }, []);
+
+  const handleConfirmClear = useCallback((): void => {
+    setMessages([]);
+    setExpandedIds(new Set());
+    setSearchQuery('');
+    clearHistory();
+    setIsClearDialogOpen(false);
+  }, []);
 
   const handleSend = useCallback(
     async (text: string): Promise<void> => {
@@ -210,6 +257,8 @@ function ChatPage() {
     );
   }, [renderedMessages, trimmedQuery]);
 
+  const canClearHistory = messages.length > 0 && !isStreaming;
+
   return (
     <Container
       maxWidth="md"
@@ -291,8 +340,28 @@ function ChatPage() {
               ))}
             </Select>
           </FormControl>
+
+          <Button
+            size="small"
+            variant="outlined"
+            color="error"
+            startIcon={<DeleteOutlinedIcon />}
+            onClick={handleOpenClearDialog}
+            disabled={!canClearHistory}
+          >
+            Clear history
+          </Button>
         </Box>
       </Box>
+
+      <Alert
+        severity="info"
+        icon={<LockOutlinedIcon fontSize="small" />}
+        variant="outlined"
+        sx={{ py: 0.25 }}
+      >
+        Your data is stored only in this browser tab.
+      </Alert>
 
       <Paper
         ref={scrollContainerRef}
@@ -375,6 +444,34 @@ function ChatPage() {
         message={errorMessage}
         onClose={() => setErrorMessage('')}
       />
+
+      <Dialog
+        open={isClearDialogOpen}
+        onClose={handleCloseClearDialog}
+        aria-labelledby="clear-history-dialog-title"
+        aria-describedby="clear-history-dialog-description"
+      >
+        <DialogTitle id="clear-history-dialog-title">
+          Clear chat history?
+        </DialogTitle>
+        <DialogContent>
+          <DialogContentText id="clear-history-dialog-description">
+            This will permanently remove all messages in this browser tab.
+            The action cannot be undone.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleCloseClearDialog}>Cancel</Button>
+          <Button
+            onClick={handleConfirmClear}
+            color="error"
+            variant="contained"
+            autoFocus
+          >
+            Clear
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Container>
   );
 }
