@@ -67,7 +67,14 @@
 //     "htmlInput" and "input" slots respectively.
 //   - System layout props on Stack / Typography / Chip must be passed
 //     through "sx", not as direct props.
+//
+// React 19 note:
+//   - The global "JSX" namespace was removed from @types/react 19. Use
+//     explicitly imported types (ReactNode, ReactElement) instead of
+//     "JSX.Element". The message variable below is typed as ReactNode,
+//     which is the natural type for anything inserted as JSX children.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   Alert,
   Box,
@@ -597,7 +604,7 @@ function ChatPage() {
           </Box>
         ) : (
           visibleMessages.map(({ message, parsed }) => {
-            let content: JSX.Element;
+            let content: ReactNode;
             if (parsed?.kind === 'plan') {
               // During an active search, always reveal the full plan so the
               // matched (possibly hidden) content is visible to the user.
