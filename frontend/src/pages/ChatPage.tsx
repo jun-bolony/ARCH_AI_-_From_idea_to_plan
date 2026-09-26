@@ -23,6 +23,44 @@
 //   - A "Clear history" action wipes the session after confirmation.
 //   - An informational banner reminds the user that data is tab-local.
 //
+// Stage 7 (Transparency and prompt customization):
+//   - A "System Prompt" button opens a modal where the user can inspect,
+//     edit, and template the system prompt sent with every request.
+//   - The selected template id and the current prompt are persisted to
+//     localStorage via utils/promptStorage.ts. Clearing the chat history
+//     does NOT reset the prompt settings - they are separate concerns.
+//
+// History normalization:
+//   - When the conversation is sent to the API, assistant messages are
+//     normalized to a clean human-readable form: "answer" responses are
+//     reduced to their "text" field, "plan" responses are rendered as a
+//     compact Markdown summary. The raw JSON is never replayed to the
+//     model, because doing so caused the model to echo its own JSON with
+//     subtle schema deviations, which the parser then rejected (raw JSON
+//     leaked into the chat) or, worse, corrupted the parse of previously
+//     valid plan cards on re-render.
+//
+// Parse cache:
+//   - parseProjectResponse is invoked at most once per (message id,
+//     message content) pair. The cache is pruned whenever a message is
+//     removed (for example, on Clear history). This guarantees that a
+//     card that was successfully parsed stays rendered even as new
+//     messages stream in and the messages array is recreated.
+//
+// Single-scroll feed:
+//   - The message feed (Paper) is the only vertical scroll container in
+//     the session. IdeaCard has no internal scrollbar; an expanded card
+//     grows to its natural height and pushes the surrounding messages
+//     (including Markdown ones) down the column. The feed's own
+//     scrollbar lets the user reach everything that overflows the
+//     viewport.
+//   - Each rendered message is wrapped in a Box with "flexShrink: 0".
+//     Without this, MUI's Card (which sets "overflow: hidden" by default
+//     to clip to its rounded corners) has its automatic minimum height
+//     resolve to 0 inside the column flex container, and flex-shrink
+//     compresses the expanded card back into the viewport instead of
+//     letting it overflow the feed.
+//
 // MUI v9 notes:
 //   - TextField no longer accepts the legacy "inputProps" / "InputProps"
 //     props; they were unified into a single "slotProps" object with
@@ -41,23 +79,27 @@ import {
   DialogContentText,
   DialogTitle,
   FormControl,
+  IconButton,
   InputAdornment,
   InputLabel,
   MenuItem,
   Paper,
   Select,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import SearchIcon from '@mui/icons-material/Search';
+import TuneIcon from '@mui/icons-material/Tune';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import ChatInput from '../components/chat/ChatInput';
 import ChatMessage from '../components/chat/ChatMessage';
 import IdeaCard from '../components/chat/IdeaCard';
+import SystemPromptViewer from '../components/chat/SystemPromptViewer';
 import ErrorSnackbar from '../components/common/ErrorSnackbar';
 import { streamChat } from '../services/api';
 import { AVAILABLE_MODELS } from '../types/chat';
@@ -72,7 +114,11 @@ import {
   loadHistory,
   saveHistory,
 } from '../utils/sessionStorage';
-import { ARCHITECT_SYSTEM_PROMPT } from '../constants/systemPrompt';
+import {
+  loadPromptSettings,
+  savePromptSettings,
+} from '../utils/promptStorage';
+import type { PromptSettings } from '../utils/promptStorage';
 
 const generateId = (): string =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
@@ -80,6 +126,74 @@ const generateId = (): string =>
 interface RenderedMessage {
   message: UIMessage;
   parsed: ProjectResponse | null;
+}
+
+// Converts an assistant message's raw content into a clean, human-readable
+// form suitable for replaying back to the model. Replaying the raw JSON was
+// the root cause of two user-visible bugs:
+//   1. The model, seeing its own JSON as conversation history, started to
+//      echo it with subtle schema drift, which the parser rejected. The
+//      result was raw JSON leaking into the chat feed instead of a card.
+//   2. Successful plan cards could lose their parse result on subsequent
+//      renders when the surrounding conversation changed.
+// For "answer" responses we simply replay the "text" field. For "plan"
+// responses we render a compact Markdown representation that mirrors what
+// the user actually sees in the card. Unparsable content is passed through
+// unchanged so the model still sees whatever the previous turn produced.
+function normalizeAssistantContentForHistory(content: string): string {
+  const parsed = parseProjectResponse(content);
+  if (!parsed) {
+    return content;
+  }
+
+  if (parsed.kind === 'answer') {
+    return parsed.text;
+  }
+
+  const lines: string[] = ['## Development Plan', '', '### Summary'];
+  parsed.summary.forEach((bullet) => lines.push(`- ${bullet}`));
+
+  if (parsed.stack.length > 0) {
+    lines.push('', '### Tech Stack');
+    parsed.stack.forEach((area) => {
+      const alternatives = area.options
+        .map((option) =>
+          option.note ? `${option.name} (${option.note})` : option.name,
+        )
+        .join('; ');
+      lines.push(`- **${area.area}**: ${alternatives}`);
+    });
+  }
+
+  parsed.sections.forEach((section) => {
+    lines.push('', `### ${section.title}`);
+    if (section.type === 'table') {
+      lines.push(`| ${section.columns.join(' | ')} |`);
+      lines.push(`| ${section.columns.map(() => '---').join(' | ')} |`);
+      section.rows.forEach((row) => {
+        lines.push(`| ${row.join(' | ')} |`);
+      });
+    } else {
+      section.items.forEach((item) => {
+        lines.push(
+          item.description
+            ? `- **${item.title}**: ${item.description}`
+            : `- ${item.title}`,
+        );
+      });
+    }
+  });
+
+  if (parsed.risks.length > 0) {
+    lines.push('', '### Risks');
+    parsed.risks.forEach((risk) => {
+      const severity = risk.severity ? ` [${risk.severity}]` : '';
+      const description = risk.description ? `: ${risk.description}` : '';
+      lines.push(`- **${risk.title}**${severity}${description}`);
+    });
+  }
+
+  return lines.join('\n');
 }
 
 function ChatPage() {
@@ -92,7 +206,20 @@ function ChatPage() {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [isClearDialogOpen, setIsClearDialogOpen] = useState(false);
+  const [promptSettings, setPromptSettings] = useState<PromptSettings>(() =>
+    loadPromptSettings(),
+  );
+  const [isPromptDialogOpen, setIsPromptDialogOpen] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // Per-message parse cache. Keyed by message id; the stored entry is
+  // invalidated whenever the message content changes (which only happens
+  // for the streaming placeholder, and that path is excluded from the
+  // cache). This guarantees a successfully parsed card stays parsed across
+  // re-renders triggered by unrelated messages streaming in.
+  const parseCacheRef = useRef<
+    Map<string, { content: string; parsed: ProjectResponse | null }>
+  >(new Map());
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -134,6 +261,25 @@ function ChatPage() {
     setIsClearDialogOpen(false);
   }, []);
 
+  const handleOpenPromptDialog = useCallback((): void => {
+    setIsPromptDialogOpen(true);
+  }, []);
+
+  const handleClosePromptDialog = useCallback((): void => {
+    setIsPromptDialogOpen(false);
+  }, []);
+
+  const handleApplyPrompt = useCallback(
+    (prompt: string, templateId: string): void => {
+      const nextSettings: PromptSettings = { prompt, templateId };
+      setPromptSettings(nextSettings);
+      savePromptSettings(nextSettings);
+    },
+    [],
+  );
+
+  const systemPrompt = promptSettings.prompt;
+
   const handleSend = useCallback(
     async (text: string): Promise<void> => {
       const userMessage: UIMessage = {
@@ -152,10 +298,19 @@ function ChatPage() {
         timestamp: Date.now(),
       };
 
+      // Normalize assistant history before sending it upstream. This
+      // prevents the model from seeing (and then echoing) its own raw JSON,
+      // which previously caused schema drift and parse failures.
       const conversationForApi: ChatApiMessage[] = [
-        { role: 'system', content: ARCHITECT_SYSTEM_PROMPT },
+        { role: 'system', content: systemPrompt },
         ...messages.map(
-          (m): ChatApiMessage => ({ role: m.role, content: m.content }),
+          (m): ChatApiMessage => ({
+            role: m.role,
+            content:
+              m.role === 'assistant'
+                ? normalizeAssistantContentForHistory(m.content)
+                : m.content,
+          }),
         ),
         { role: 'user', content: text },
       ];
@@ -193,21 +348,39 @@ function ChatPage() {
         setIsStreaming(false);
       }
     },
-    [messages, selectedModel],
+    [messages, selectedModel, systemPrompt],
   );
 
-  // Pre-parse each finished assistant message once per messages change.
-  const renderedMessages = useMemo<RenderedMessage[]>(
-    () =>
-      messages.map((message) => ({
-        message,
-        parsed:
-          message.role === 'assistant' && !message.isStreaming
-            ? parseProjectResponse(message.content)
-            : null,
-      })),
-    [messages],
-  );
+  // Pre-parse each finished assistant message. The result is cached per
+  // (id, content) pair so that re-renders triggered by unrelated messages
+  // never re-run the parser on an already-parsed message. This is what
+  // keeps plan cards stable while the conversation grows.
+  const renderedMessages = useMemo<RenderedMessage[]>(() => {
+    const cache = parseCacheRef.current;
+
+    // Prune cache entries for messages that no longer exist.
+    const liveIds = new Set(messages.map((m) => m.id));
+    for (const id of Array.from(cache.keys())) {
+      if (!liveIds.has(id)) {
+        cache.delete(id);
+      }
+    }
+
+    return messages.map((message) => {
+      if (message.role !== 'assistant' || message.isStreaming) {
+        return { message, parsed: null };
+      }
+
+      const cached = cache.get(message.id);
+      if (cached && cached.content === message.content) {
+        return { message, parsed: cached.parsed };
+      }
+
+      const parsed = parseProjectResponse(message.content);
+      cache.set(message.id, { content: message.content, parsed });
+      return { message, parsed };
+    });
+  }, [messages]);
 
   // Ids of messages that render as collapsible plan cards.
   const planIds = useMemo(
@@ -341,6 +514,19 @@ function ChatPage() {
             </Select>
           </FormControl>
 
+          <Tooltip title="System prompt">
+            <span>
+              <IconButton
+                size="small"
+                onClick={handleOpenPromptDialog}
+                aria-label="Open system prompt settings"
+                disabled={isStreaming}
+              >
+                <TuneIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
+
           <Button
             size="small"
             variant="outlined"
@@ -411,28 +597,36 @@ function ChatPage() {
           </Box>
         ) : (
           visibleMessages.map(({ message, parsed }) => {
+            let content: JSX.Element;
             if (parsed?.kind === 'plan') {
               // During an active search, always reveal the full plan so the
               // matched (possibly hidden) content is visible to the user.
               const isExpanded = isSearching || expandedIds.has(message.id);
-              return (
+              content = (
                 <IdeaCard
-                  key={message.id}
                   plan={parsed}
                   expanded={isExpanded}
                   onToggle={() => handleToggleCard(message.id)}
                 />
               );
-            }
-            if (parsed?.kind === 'answer') {
-              return (
-                <ChatMessage
-                  key={message.id}
-                  message={{ ...message, content: parsed.text }}
-                />
+            } else if (parsed?.kind === 'answer') {
+              content = (
+                <ChatMessage message={{ ...message, content: parsed.text }} />
               );
+            } else {
+              content = <ChatMessage message={message} />;
             }
-            return <ChatMessage key={message.id} message={message} />;
+
+            // "flexShrink: 0" is critical. MUI's Card sets
+            // "overflow: hidden" by default, which forces the flex item's
+            // automatic minimum height to resolve to 0 inside the column
+            // flex container. Without this wrapper, an expanded card would
+            // be compressed by flex-shrink instead of overflowing the feed.
+            return (
+              <Box key={message.id} sx={{ flexShrink: 0 }}>
+                {content}
+              </Box>
+            );
           })
         )}
       </Paper>
@@ -472,6 +666,14 @@ function ChatPage() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <SystemPromptViewer
+        open={isPromptDialogOpen}
+        onClose={handleClosePromptDialog}
+        prompt={promptSettings.prompt}
+        templateId={promptSettings.templateId}
+        onApply={handleApplyPrompt}
+      />
     </Container>
   );
 }

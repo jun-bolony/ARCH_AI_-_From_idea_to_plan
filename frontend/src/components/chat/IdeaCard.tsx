@@ -17,19 +17,15 @@
 //   - "list"  : items with title + optional description
 // All dynamic sections share a single universal icon.
 //
-// Scroll behaviour:
-//   - The card is capped at 70% of the viewport height.
-//   - "overflow: hidden" on the Card clips the inner scroll region to the
-//     rounded corners, so the CardContent scrollbar never bleeds past the
-//     card outline.
-//   - The expand/collapse animation uses a CSS-grid height transition
-//     ("grid-template-rows: 0fr / 1fr") instead of MUI's <Collapse>.
-//     MUI's Collapse wraps its children in several wrapper divs that do
-//     not cooperate with an "overflow: auto" ancestor: the parent's
-//     scrollHeight is computed incorrectly and the bottom of the plan
-//     becomes unreachable. The grid-based technique animates height
-//     without introducing any wrapper elements, so the scroll region
-//     stays accurate.
+// Scroll behaviour (updated):
+//   - The card no longer has its own internal scrollbar. The message feed
+//     is the single scroll container for the entire session, so a chat
+//     that mixes plan cards and plain Markdown messages scrolls as one
+//     coherent column. This removes the confusing nested-scrollbar UX.
+//   - The expand/collapse animation still uses a CSS-grid height
+//     transition ("grid-template-rows: 0fr / 1fr") with an inner
+//     "overflow: hidden" wrapper. That wrapper is scoped to the animated
+//     region only and does not introduce a second scrollbar.
 //
 // Note: this MUI version does not accept system props such as
 // "alignItems" directly on <Stack>. Layout props that are not part of
@@ -199,15 +195,6 @@ function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
       sx={{
         bgcolor: 'background.paper',
         borderRadius: 2,
-        // Cap the card height so a long AI response does not take over
-        // the entire viewport; CardContent below gets its own scrollbar.
-        maxHeight: '70vh',
-        display: 'flex',
-        flexDirection: 'column',
-        // Clip the CardContent's rectangular scroll region (and its
-        // scrollbar) to the card's rounded outline so nothing visually
-        // bleeds past the corners.
-        overflow: 'hidden',
       }}
     >
       {/* Clickable header toggles the expanded state. */}
@@ -247,29 +234,7 @@ function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
 
       <Divider />
 
-      <CardContent
-        sx={{
-          overflowY: 'auto',
-          flex: 1,
-          minHeight: 0,
-          // Themed vertical scrollbar for the dark UI.
-          '&::-webkit-scrollbar': {
-            width: '8px',
-          },
-          '&::-webkit-scrollbar-track': {
-            background: 'transparent',
-          },
-          '&::-webkit-scrollbar-thumb': {
-            backgroundColor: 'rgba(255, 255, 255, 0.2)',
-            borderRadius: '4px',
-          },
-          '&::-webkit-scrollbar-thumb:hover': {
-            backgroundColor: 'rgba(255, 255, 255, 0.35)',
-          },
-          scrollbarWidth: 'thin',
-          scrollbarColor: 'rgba(255, 255, 255, 0.2) transparent',
-        }}
-      >
+      <CardContent>
         <Stack spacing={2}>
           {/* Summary (mandatory, always visible; doubles as collapsed preview) */}
           <Box>

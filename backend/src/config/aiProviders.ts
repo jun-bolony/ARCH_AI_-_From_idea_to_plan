@@ -9,6 +9,15 @@ export interface ProviderConfig {
   models: string[];
 }
 
+// The model used when a chat request omits the "model" field.
+//
+// GPT-OSS 120B is chosen as the overall default because it is fast,
+// produces valid structured JSON reliably, and has a generous free-tier
+// limit on Groq. This value must match one of the entries in the "models"
+// array of some provider below; otherwise getProviderForModel would
+// reject it.
+export const DEFAULT_MODEL = 'openai/gpt-oss-120b';
+
 export const providers: Record<string, ProviderConfig> = {
   google: {
     name: 'Google Gemini',
@@ -33,11 +42,14 @@ export const providers: Record<string, ProviderConfig> = {
     baseURL: 'https://api.groq.com/openai/v1',
     apiKeyEnvVar: 'GROQ_API_KEY',
     defaultModel: 'openai/gpt-oss-120b',
+    // Note: qwen/qwen3.6-27b was removed because Groq's API now returns
+    // 404 NOT_FOUND for it - the model no longer exists upstream. The
+    // frontend AVAILABLE_MODELS list in frontend/src/types/chat.ts must
+    // stay in sync with this array.
     models: [
       'openai/gpt-oss-120b',
       'openai/gpt-oss-20b',
       'qwen/qwen3.8-27b',
-      'qwen/qwen3.6-27b',
     ],
   },
 };
@@ -66,7 +78,8 @@ export function getProviderByName(name: string): ProviderConfig {
   return providers[name] ?? providers.google;
 }
 
-// Returns the default model for the first available provider.
+// Returns the model to use when the request does not specify one.
+// GPT-OSS 120B (Groq) is the overall default. See DEFAULT_MODEL above.
 export function getDefaultModel(): string {
-  return providers.google.defaultModel;
+  return DEFAULT_MODEL;
 }

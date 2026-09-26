@@ -10,15 +10,49 @@ export const chat = asyncHandler(async (req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
 
+  // Abort the upstream request as soon as the client disconnects.
+  //
+  // Without this, the retry loop in googleProvider keeps firing requests
+  // to Google even though nobody is listening, burning through the
+  // free-tier RPM budget. The AbortController is forwarded all the way
+  // down to the OpenAI SDK's `create()` call, which cancels the
+  // underlying HTTP request and unblocks the SSE generator.
+  const abortController = new AbortController();
+  let clientDisconnected = false;
+
+  res.on('close', () => {
+    clientDisconnected = true;
+    if (!res.writableEnded) {
+      abortController.abort();
+    }
+  });
+
   try {
-    for await (const chunk of streamChatCompletion(messages, model)) {
+    for await (const chunk of streamChatCompletion(
+      messages,
+      model,
+      abortController.signal
+    )) {
+      if (clientDisconnected || res.writableEnded) {
+        break;
+      }
       res.write(`data: ${JSON.stringify({ content: chunk })}\n\n`);
     }
-    res.write('data: [DONE]\n\n');
-    res.end();
+
+    if (!clientDisconnected && !res.writableEnded) {
+      res.write('data: [DONE]\n\n');
+      res.end();
+    }
   } catch (error) {
-    console.error('[Chat Error]', error);
-    res.write(`data: ${JSON.stringify({ error: 'AI service error' })}\n\n`);
-    res.end();
+    // An intentional client-triggered abort is not an error condition.
+    // Everything else is logged and reported to the still-connected client.
+    if (!abortController.signal.aborted) {
+      console.error('[Chat Error]', error);
+    }
+
+    if (!clientDisconnected && !res.writableEnded) {
+      res.write(`data: ${JSON.stringify({ error: 'AI service error' })}\n\n`);
+      res.end();
+    }
   }
 });

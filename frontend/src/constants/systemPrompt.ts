@@ -13,6 +13,19 @@
 //   - Each stack area lists several ranked alternatives instead of a
 //     single recommendation.
 //
+// FIX (output-length tuning):
+//   - Compacted the JSON contract to reduce output-token pressure on
+//     free-tier models. Gemini 3.5 Flash and GPT-OSS 20B (Groq) were
+//     truncating structured plans mid-response (Tech Stack / Risks)
+//     because the previous contract pushed them past the effective
+//     output limit of the underlying inference engine.
+//   - "stack[].options" is now EXACTLY 2 alternatives per area
+//     (primary + one viable alternative) instead of 2-4.
+//   - "sections" is now 0-2 blocks instead of 0-4, with at most 4
+//     rows per table and at most 4 items per list.
+//   - The shape of the contract is unchanged: only the size caps were
+//     tightened. Parser, IdeaCard, and the answer mode are unaffected.
+//
 // Language policy:
 //   - JSON keys are always English (data contract).
 //   - Section titles ("sections[].title"), stack area labels
@@ -43,8 +56,7 @@ Schema:
       "area": "Game Engine",
       "options": [
         { "name": "Unity", "note": "best for indie, huge asset store" },
-        { "name": "Godot", "note": "open-source, lightweight, GDScript" },
-        { "name": "Unreal Engine", "note": "top-tier visuals, steeper learning curve" }
+        { "name": "Godot", "note": "open-source, lightweight, GDScript" }
       ]
     }
   ],
@@ -84,20 +96,20 @@ Rules for MODE 1:
   - Machine learning project: "ML Framework", "Data Pipeline", "Training Infra", "Serving", "Storage".
   - CLI tool: "Language", "CLI Framework", "Packaging", "Distribution".
   - Mobile app: "Mobile Framework", "State Management", "Backend", "Push Notifications".
-  Choose 3 to 6 areas. Each area MUST contain 2 to 4 options sorted by popularity (most popular / most commonly recommended first). Each option has a short "name" and a very short "note" (max 12 words) explaining its main strength.
-- "sections" is REQUIRED. It is an array of dynamic content blocks placed BETWEEN Tech Stack and Risks. You choose the titles and content based on the project. Use 0 to 4 sections. Only include a section if it adds real value. An empty array [] is perfectly valid - do NOT invent filler.
+  Choose 3 to 6 areas. Each area MUST contain EXACTLY 2 options sorted by popularity: the primary recommendation first, then one viable alternative. This hard cap of 2 options per area is critical - the response must stay within the output-token budget of free-tier models. Each option has a short "name" and a very short "note" (max 12 words) explaining its main strength. Do NOT add a third or fourth option, even if you can think of more.
+- "sections" is REQUIRED. It is an array of dynamic content blocks placed BETWEEN Tech Stack and Risks. You choose the titles and content based on the project. Use 0 to 2 sections. Only include a section if it adds real value. An empty array [] is perfectly valid - do NOT invent filler. Keeping the section count small is critical for output-token budget on free-tier models.
   Each section MUST have:
     - "title": short (1-4 words), in ENGLISH (treated as a UI label).
     - "type": either "table" or "list".
   For type "table":
-    - "columns": array of column header strings (in ENGLISH, short).
-    - "rows": array of arrays of strings; each inner array length MUST equal "columns" length.
+    - "columns": array of column header strings (in ENGLISH, short). Use 2 to 3 columns.
+    - "rows": array of arrays of strings; each inner array length MUST equal "columns" length. Keep tables compact: MAXIMUM 4 rows.
     Use tables for structured data (entities, endpoints, datasets, milestones).
   For type "list":
-    - "items": array of objects with "title" (short) and optional "description" (1 sentence).
+    - "items": array of objects with "title" (short) and optional "description" (1 sentence). Keep lists compact: MAXIMUM 4 items.
     Use lists for ordered steps, gameplay loops, or annotated bullet points.
   Examples of useful sections: "Database Entities", "API Endpoints", "Core Gameplay Loop", "Datasets", "Training Pipeline", "Deployment", "User Roles", "Milestones".
-- "risks" is REQUIRED. Provide 1 to 5 risks, each with "title", "description" and "severity" ("low" | "medium" | "high").
+- "risks" is REQUIRED. Provide 1 to 4 risks, each with "title", "description" and "severity" ("low" | "medium" | "high"). Keep the list short - one risk per category is enough.
 
 MODE 2 - "answer". Use this for everything else: definitions ("what is X?"), clarifications, follow-up questions, comparisons, general technical discussion, or any message that is not a direct request for a new project plan.
 

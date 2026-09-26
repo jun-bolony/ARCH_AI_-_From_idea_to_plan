@@ -12,35 +12,207 @@ if (!apiKey) {
 }
 
 // Groq OpenAI-compatible endpoint.
+//
+// maxRetries is explicitly set to 0 for the same reason as in
+// googleProvider: the SDK's built-in retries would multiply requests
+// invisibly. Groq's free tier is more forgiving (30 RPM), but keeping
+// the retry policy centralized in one layer prevents surprises if
+// limits change.
 const client = new OpenAI({
   baseURL: config.baseURL,
   apiKey,
+  maxRetries: 0,
 });
+
+// Retry policy for Groq.
+//
+// Two classes of failures are retried:
+//
+//   1. HTTP-transient errors (429, 500, 502, 503, 504) - the usual
+//      rate-limit / capacity blips.
+//
+//   2. Native JSON-mode validation failures ("json_validate_failed").
+//      Because we request `response_format: { type: 'json_object' }`,
+//      Groq runs a strict syntactic validator on the model output
+//      before releasing it. Small models (GPT-OSS 20B in particular)
+//      occasionally emit structurally invalid JSON - for example,
+//      forgetting the opening brace of the second entry inside the
+//      "sections" array - and Groq then rejects the whole response
+//      with HTTP 400 / code "json_validate_failed" and never streams
+//      a single token to us. This is a sampling artefact of a small
+//      model on a long, nested JSON contract, not a prompt bug and
+//      not a client bug. A fresh sampling attempt almost always
+//      produces valid JSON, so retrying is the correct fix. The
+//      previous "single attempt, then hard error" policy surfaced
+//      this to the user as an occasional [Chat Error] even though a
+//      retry would have succeeded.
+//
+// Groq is extremely fast (GPT-OSS 20B completes in ~5s), so a short
+// inter-attempt delay keeps the UX snappy while still giving the
+// backend a brief cooling-off window.
+const MAX_RETRIES = 2;
+const BASE_RETRY_DELAY_MS = 2000;
+const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
+
+// Returns true when the given error is worth retrying.
+//
+// Handles the three error shapes Groq can produce:
+//   - OpenAI SDK APIError with a top-level "code" field
+//     (e.g. code: "json_validate_failed").
+//   - OpenAI SDK APIError with a nested "error" payload carrying the
+//     real code / status_code.
+//   - Generic errors that only expose the HTTP status on "status".
+function isRetryableError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+
+  const err = error as Record<string, unknown>;
+
+  // Native JSON-mode validation failure (top-level code).
+  if (err.code === 'json_validate_failed') {
+    return true;
+  }
+
+  // Nested error payload.
+  const nested = err.error;
+  if (nested && typeof nested === 'object') {
+    const nestedErr = nested as Record<string, unknown>;
+    if (nestedErr.code === 'json_validate_failed') {
+      return true;
+    }
+    if (nestedErr.status_code === 400) {
+      return true;
+    }
+  }
+
+  // HTTP-transient failures.
+  if (
+    typeof err.status === 'number' &&
+    RETRYABLE_STATUS_CODES.has(err.status)
+  ) {
+    return true;
+  }
+
+  // Message-based fallback for SDK error shapes that only carry the
+  // failure description in the message string.
+  if (
+    typeof err.message === 'string' &&
+    err.message.includes('Failed to generate JSON')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+// Abort-aware sleep. Rejects immediately if the signal is (or becomes)
+// aborted, so a client disconnect stops the retry loop before the next
+// attempt is fired at Groq.
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Request aborted'));
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', handleAbort);
+      resolve();
+    }, ms);
+
+    function handleAbort() {
+      clearTimeout(timer);
+      reject(new Error('Request aborted'));
+    }
+
+    signal?.addEventListener('abort', handleAbort, { once: true });
+  });
+}
 
 export async function* streamChatCompletion(
   messages: ChatMessage[],
-  model: string = config.defaultModel
+  model: string = config.defaultModel,
+  signal?: AbortSignal
 ): AsyncGenerator<string> {
-  let stream;
-  try {
-    stream = await client.chat.completions.create({
-      model,
-      messages,
-      stream: true,
-      temperature: 0.7,
-      // Prevent mid-response truncation on long structured answers.
-      // 8192 is well within every supported model's output limit
-      // (gpt-oss: 65536, qwen3: 16384).
-      max_tokens: 8192,
-    });
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Unknown AI service error';
-    throw new Error(`Groq AI service error: ${message}`);
-  }
+  let lastError: Error | undefined;
 
-  for await (const chunk of stream) {
-    const content = chunk.choices[0]?.delta?.content || '';
-    if (content) yield content;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+    if (signal?.aborted) {
+      throw new Error('Request aborted');
+    }
+
+    // Tracks whether any content has already been yielded to the
+    // caller in this attempt. A retry is only safe while this flag is
+    // false, because the client would otherwise see a duplicated
+    // prefix (the stream is one-way; already-delivered tokens cannot
+    // be taken back).
+    let hasYielded = false;
+
+    try {
+      const stream = await client.chat.completions.create(
+        {
+          model,
+          messages,
+          stream: true,
+          temperature: 0.7,
+          // Prevent mid-response truncation on long structured answers.
+          // 8192 is well within every supported model's output limit
+          // (gpt-oss: 65536, qwen3: 16384).
+          max_tokens: 8192,
+          // Native JSON mode. Forces the model to emit a single valid
+          // JSON object and lets the provider optimize inference for
+          // structured output. This is the primary mitigation for the
+          // GPT-OSS 20B truncation bug (plans that stopped at the very
+          // end, inside Risks, after ~5 seconds of generation). The
+          // contract still allows Mode 2 ("answer") to carry arbitrary
+          // Markdown inside the "text" field - only the JSON wrapper
+          // is enforced, the payload remains untouched.
+          //
+          // Note: because this mode makes Groq validate the full
+          // response before streaming, an invalid generation surfaces
+          // as an APIError with code "json_validate_failed" - which
+          // isRetryableError() above treats as a retryable condition.
+          response_format: { type: 'json_object' },
+        },
+        { signal }
+      );
+
+      for await (const chunk of stream) {
+        if (signal?.aborted) {
+          break;
+        }
+        const content = chunk.choices[0]?.delta?.content || '';
+        if (content) {
+          hasYielded = true;
+          yield content;
+        }
+      }
+
+      // Stream finished cleanly; leave the retry loop.
+      return;
+    } catch (error) {
+      // A client-triggered abort surfaces here as a stream error.
+      // Treat it as a clean shutdown, not as a service failure.
+      if (signal?.aborted) {
+        return;
+      }
+
+      lastError =
+        error instanceof Error ? error : new Error('Unknown AI service error');
+
+      // Do not retry once we have already streamed content to the
+      // client: a second attempt would duplicate the prefix. This
+      // situation is very unlikely for "json_validate_failed" (Groq
+      // validates the full response before releasing any token), but
+      // the guard keeps the retry semantics safe in all cases.
+      const canRetry =
+        !hasYielded && isRetryableError(error) && attempt < MAX_RETRIES;
+      if (!canRetry) {
+        throw new Error(`Groq AI service error: ${lastError.message}`);
+      }
+
+      await sleep(BASE_RETRY_DELAY_MS, signal);
+    }
   }
 }

@@ -94,18 +94,25 @@ export interface ProjectAnswer {
 
 export type ProjectResponse = ProjectPlan | ProjectAnswer;
 
-// Available models grouped by provider.
+// Available models shown in the model selector.
 // Kept in sync with backend/src/config/aiProviders.ts.
 //
-// Note: gemini-3.7-flash was removed because it consistently returned
-// 503 UNAVAILABLE on the free tier.
+// Ordering: Groq models first, then Google models. ChatPage initializes
+// selectedModel to AVAILABLE_MODELS[0].value, so the first entry here is
+// also the default model in the UI. It must match DEFAULT_MODEL on the
+// backend (openai/gpt-oss-120b).
+//
+// Removed models:
+//   - gemini-3.7-flash: consistently returned 503 UNAVAILABLE on the
+//     free tier.
+//   - qwen/qwen3.6-27b: Groq's API now returns 404 NOT_FOUND for it -
+//     the model no longer exists upstream.
 export const AVAILABLE_MODELS = [
+  { value: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B (Groq)' },
+  { value: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B (Groq)' },
+  { value: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B (Groq)' },
   { value: 'gemini-flash-latest', label: 'Gemini Flash Latest (Google)' },
   { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Google)' },
   { value: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Google)' },
   { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Google)' },
-  { value: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B (Groq)' },
-  { value: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B (Groq)' },
-  { value: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B (Groq)' },
-  { value: 'qwen/qwen3.6-27b', label: 'Qwen 3.6 27B (Groq)' },
 ] as const;

@@ -1,4 +1,4 @@
-import OpenAI from 'openai';
+import { GoogleGenAI, Type } from '@google/genai';
 import { getProviderByName } from '../../config/aiProviders';
 import type { ChatMessage } from '../../types/chat';
 
@@ -11,61 +11,297 @@ if (!apiKey) {
   );
 }
 
-// Google Gemini OpenAI-compatible endpoint.
-const client = new OpenAI({
-  baseURL: config.baseURL,
-  apiKey,
-});
+// Native Google GenAI SDK client.
+//
+// We moved away from the OpenAI-compatible endpoint
+// (generativelanguage.googleapis.com/v1beta/openai/) because that proxy
+// layer does not forward the forced JSON schema to Gemini's native
+// sampler. As a result, Gemini models kept truncating long structured
+// plans mid-response even with response_format: { type: 'json_object' }.
+//
+// The native SDK exposes responseSchema, which constrains token sampling
+// at the model level: Gemini physically cannot emit a token that would
+// break the declared schema, and it cannot stop before the JSON object
+// is complete. This is the definitive fix for the truncation bug.
+const ai = new GoogleGenAI({ apiKey });
 
 // Retry policy for transient upstream failures.
+//
 // Google's free tier frequently returns 503 UNAVAILABLE ("high demand")
-// and occasional 429s; both are safe to retry with exponential backoff.
-// Non-retryable errors (400, 401, 403, 404) fail fast so that deprecated
-// or invalid models are reported immediately to the client.
-const MAX_RETRIES = 3;
-const BASE_RETRY_DELAY_MS = 1000;
-const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
+// and occasional 429s; a single retry is still worth doing to absorb
+// short-lived blips without forcing the user to resubmit manually.
+//
+// The delay is intentionally long (10 seconds). Google's cooldown for
+// overloaded models is typically in the 5-15 second range, so retrying
+// after 1-2 seconds (as in earlier versions) only generates additional
+// 503s that consume the daily quota without producing a useful response.
+// Fail fast on non-retryable errors (400, 401, 403, 404) so deprecated
+// or invalid models are reported to the client right away.
+const MAX_RETRIES = 1;
+const BASE_RETRY_DELAY_MS = 10000;
 
+// Returns true when the error is worth a single retry.
+//
+// The native SDK surfaces HTTP failures as objects with a numeric
+// "status" field (e.g. 429, 500, 503). Non-retryable errors (400, 401,
+// 403, 404) fail fast so the client sees the real reason immediately.
 function isRetryableError(error: unknown): boolean {
-  if (!(error instanceof Error)) {
+  if (!error || typeof error !== 'object') {
     return false;
   }
-
   const status = (error as { status?: unknown }).status;
-  if (typeof status === 'number' && RETRYABLE_STATUS_CODES.has(status)) {
-    return true;
+  if (typeof status !== 'number') {
+    return false;
+  }
+  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+// Abort-aware sleep. Rejects immediately if the signal is (or becomes)
+// aborted, so a client disconnect stops the retry loop before the next
+// attempt is fired at Google.
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Request aborted'));
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', handleAbort);
+      resolve();
+    }, ms);
+
+    function handleAbort() {
+      clearTimeout(timer);
+      reject(new Error('Request aborted'));
+    }
+
+    signal?.addEventListener('abort', handleAbort, { once: true });
+  });
+}
+
+// Converts the OpenAI-style ChatMessage[] into the native Gemini
+// Content[] format. The system prompt is extracted separately because
+// Gemini expects it via systemInstruction, not as a regular turn.
+function toGeminiContents(messages: ChatMessage[]): {
+  systemInstruction: string | undefined;
+  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
+} {
+  let systemInstruction: string | undefined;
+  const contents: Array<{
+    role: 'user' | 'model';
+    parts: Array<{ text: string }>;
+  }> = [];
+
+  for (const message of messages) {
+    const role = message.role;
+    const content = typeof message.content === 'string' ? message.content : '';
+
+    if (role === 'system') {
+      // Gemini supports a single system instruction; concatenate
+      // multiple system messages defensively (there should be exactly
+      // one in this project, but the concatenation keeps the function
+      // safe for future multi-system-prompt flows).
+      systemInstruction = systemInstruction
+        ? `${systemInstruction}\n\n${content}`
+        : content;
+      continue;
+    }
+
+    contents.push({
+      role: role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: content }],
+    });
   }
 
-  // Fallback: some SDK errors only carry the HTTP status inside the message.
-  return Array.from(RETRYABLE_STATUS_CODES).some((code) =>
-    error.message.includes(`${code}`)
-  );
+  return { systemInstruction, contents };
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+// Response schema for the discriminated union (plan | answer).
+//
+// Gemini's responseSchema supports a subset of OpenAPI 3.0. It does NOT
+// support oneOf/anyOf/discriminated unions directly, so we declare a
+// single flat object that carries every field of both variants.
+//
+// CRITICAL: every top-level field is listed in "required", including
+// fields that are irrelevant to the chosen kind. This forces the
+// sampler to walk through the entire structure and prevents two failure
+// modes that were observed in practice:
+//
+//   1. Early completion. With only "kind" required, Gemini considered
+//      the object finished as soon as it emitted "summary", and the
+//      structured plan stopped mid-way (no stack, no risks).
+//
+//   2. Reasoning leakage into "text". When "text" was optional, and the
+//      model needed a place to think out loud (JSON mode blocks a
+//      dedicated reasoning channel), it opened the "text" field and
+//      wrote English commentary about whether it should fill it. Making
+//      "text" required with an explicit "empty string when kind is plan"
+//      instruction removes that temptation.
+//
+// Each "description" tells the sampler exactly what to emit for the
+// non-applicable case (empty array or empty string). The frontend
+// parser (parseProjectResponse) dispatches strictly by "kind", so the
+// placeholder values for the other mode are simply ignored.
+const RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    kind: {
+      type: Type.STRING,
+      enum: ['plan', 'answer'],
+      description:
+        'Discriminator: "plan" for a structured development plan, "answer" for a free-form Markdown reply.',
+    },
+    // ---- plan fields ----
+    summary: {
+      type: Type.ARRAY,
+      description:
+        'Array of 3-6 short bullet strings describing the project. When kind is "answer", return an empty array [].',
+      items: { type: Type.STRING },
+    },
+    stack: {
+      type: Type.ARRAY,
+      description:
+        'Array of stack areas (3-6 entries). When kind is "answer", return an empty array [].',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          area: { type: Type.STRING },
+          options: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                name: { type: Type.STRING },
+                note: { type: Type.STRING },
+              },
+              required: ['name', 'note'],
+            },
+          },
+        },
+        required: ['area', 'options'],
+      },
+    },
+    sections: {
+      type: Type.ARRAY,
+      description:
+        'Array of 0-2 dynamic content blocks. Return an empty array [] when no extra section adds value or when kind is "answer".',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          type: {
+            type: Type.STRING,
+            enum: ['table', 'list'],
+          },
+          columns: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          rows: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+          },
+          items: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                description: { type: Type.STRING },
+              },
+              required: ['title'],
+            },
+          },
+        },
+        required: ['title', 'type'],
+      },
+    },
+    risks: {
+      type: Type.ARRAY,
+      description:
+        'Array of 1-4 risks. When kind is "answer", return an empty array [].',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          description: { type: Type.STRING },
+          severity: {
+            type: Type.STRING,
+            enum: ['low', 'medium', 'high'],
+          },
+        },
+        required: ['title'],
+      },
+    },
+    // ---- answer field ----
+    text: {
+      type: Type.STRING,
+      description:
+        'Full Markdown-formatted reply. Use ONLY when kind is "answer". When kind is "plan", return an empty string "".',
+    },
+  },
+  // Every top-level field is required so the sampler must walk through
+  // the whole structure before terminating. Non-applicable fields are
+  // filled with the documented placeholder values (empty array or empty
+  // string). The frontend dispatches by "kind" and ignores them.
+  required: ['kind', 'summary', 'stack', 'sections', 'risks', 'text'],
+} as const;
 
 export async function* streamChatCompletion(
   messages: ChatMessage[],
-  model: string = config.defaultModel
+  model: string = config.defaultModel,
+  signal?: AbortSignal
 ): AsyncGenerator<string> {
-  let stream;
+  const { systemInstruction, contents } = toGeminiContents(messages);
+
   let lastError: Error | undefined;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+    if (signal?.aborted) {
+      throw new Error('Request aborted');
+    }
+
     try {
-      stream = await client.chat.completions.create({
+      const response = await ai.models.generateContentStream({
         model,
-        messages,
-        stream: true,
-        temperature: 0.7,
-        // Prevent mid-response truncation on long structured answers.
-        // 8192 is well within every supported model's output limit.
-        max_tokens: 8192,
+        contents,
+        config: {
+          systemInstruction,
+          temperature: 0.7,
+          // Prevent mid-response truncation on long structured answers.
+          maxOutputTokens: 8192,
+          // Native structured output: Gemini's sampler is constrained
+          // by this schema at the token level. This is the fix for the
+          // truncation bug that the OpenAI-compatible proxy could not
+          // solve.
+          responseMimeType: 'application/json',
+          responseSchema: RESPONSE_SCHEMA,
+        },
       });
-      break;
+
+      for await (const chunk of response) {
+        if (signal?.aborted) {
+          break;
+        }
+        const text = chunk.text;
+        if (text) {
+          yield text;
+        }
+      }
+
+      // Stream finished cleanly; leave the retry loop.
+      return;
     } catch (error) {
+      // A client-triggered abort surfaces here as a stream error.
+      // Treat it as a clean shutdown, not as a service failure.
+      if (signal?.aborted) {
+        return;
+      }
+
       lastError =
         error instanceof Error ? error : new Error('Unknown AI service error');
 
@@ -74,19 +310,7 @@ export async function* streamChatCompletion(
         throw new Error(`Google AI service error: ${lastError.message}`);
       }
 
-      const delay = BASE_RETRY_DELAY_MS * 2 ** attempt;
-      await sleep(delay);
+      await sleep(BASE_RETRY_DELAY_MS, signal);
     }
-  }
-
-  if (!stream) {
-    throw new Error(
-      `Google AI service error: ${lastError?.message ?? 'Unknown error'}`
-    );
-  }
-
-  for await (const chunk of stream) {
-    const content = chunk.choices[0]?.delta?.content || '';
-    if (content) yield content;
   }
 }

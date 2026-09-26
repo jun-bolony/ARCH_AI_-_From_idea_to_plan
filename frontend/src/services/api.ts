@@ -16,11 +16,26 @@ export interface StreamChatOptions {
   signal?: AbortSignal;
 }
 
+// Returns true when the given error is the expected side effect of an
+// intentional AbortController.abort() call. Such errors must not be
+// surfaced to the user as streaming failures.
+function isAbortError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === 'AbortError' || error.message === 'Request aborted')
+  );
+}
+
 // Sends messages to POST /api/chat and consumes the SSE stream.
 // Each SSE line looks like: data: {"content":"..."}\n\n
 // Stream termination marker: data: [DONE]\n\n
 export async function streamChat(options: StreamChatOptions): Promise<void> {
   const { messages, model, onChunk, onDone, onError, signal } = options;
+
+  // The caller already aborted before we even started; do nothing.
+  if (signal?.aborted) {
+    return;
+  }
 
   const body: ChatRequest = { messages };
   if (model) {
@@ -39,6 +54,9 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
       signal,
     });
   } catch (err) {
+    if (isAbortError(err)) {
+      return;
+    }
     const message = err instanceof Error ? err.message : 'Network error';
     onError?.(message);
     throw err;
@@ -68,6 +86,7 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
   let completed = false;
+  let aborted = false;
 
   try {
     while (true) {
@@ -117,11 +136,17 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
         }
       }
     }
+  } catch (err) {
+    if (isAbortError(err)) {
+      aborted = true;
+      return;
+    }
+    throw err;
   } finally {
     reader.releaseLock();
   }
 
-  if (!completed) {
+  if (!completed && !aborted) {
     onDone?.();
   }
 }
