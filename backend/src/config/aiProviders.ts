@@ -1,8 +1,23 @@
 // Configuration for supported AI providers.
-// Each provider uses an OpenAI-compatible endpoint.
+//
+// Providers fall into two SDK families:
+//
+//   - 'google-native'     : uses @google/genai (the native Gemini SDK).
+//                           Required for responseSchema support, which is
+//                           what fixes mid-response truncation on long
+//                           structured plans. See googleProvider.ts.
+//
+//   - 'openai-compatible' : uses the OpenAI SDK pointed at a
+//                           provider-specific baseURL. Groq and any
+//                           future OpenAI-compatible upstream share a
+//                           single implementation in
+//                           openaiCompatibleProvider.ts.
+
+export type ProviderSdk = 'google-native' | 'openai-compatible';
 
 export interface ProviderConfig {
   name: string;
+  sdk: ProviderSdk;
   baseURL: string;
   apiKeyEnvVar: string;
   defaultModel: string;
@@ -19,8 +34,25 @@ export interface ProviderConfig {
 export const DEFAULT_MODEL = 'openai/gpt-oss-120b';
 
 export const providers: Record<string, ProviderConfig> = {
+  groq: {
+    name: 'Groq',
+    sdk: 'openai-compatible',
+    baseURL: 'https://api.groq.com/openai/v1',
+    apiKeyEnvVar: 'GROQ_API_KEY',
+    defaultModel: 'openai/gpt-oss-120b',
+    // Note: qwen/qwen3.6-27b was removed because Groq's API now returns
+    // 404 NOT_FOUND for it - the model no longer exists upstream. The
+    // frontend AVAILABLE_MODELS list in frontend/src/types/chat.ts must
+    // stay in sync with this array.
+    models: [
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'qwen/qwen3.8-27b',
+    ],
+  },
   google: {
     name: 'Google Gemini',
+    sdk: 'google-native',
     baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/',
     apiKeyEnvVar: 'GOOGLE_API_KEY',
     // gemini-flash-latest is a stable alias that always resolves to the
@@ -35,21 +67,6 @@ export const providers: Record<string, ProviderConfig> = {
       'gemini-3.8-flash',
       'gemini-3.6-flash',
       'gemini-3.5-flash',
-    ],
-  },
-  groq: {
-    name: 'Groq',
-    baseURL: 'https://api.groq.com/openai/v1',
-    apiKeyEnvVar: 'GROQ_API_KEY',
-    defaultModel: 'openai/gpt-oss-120b',
-    // Note: qwen/qwen3.6-27b was removed because Groq's API now returns
-    // 404 NOT_FOUND for it - the model no longer exists upstream. The
-    // frontend AVAILABLE_MODELS list in frontend/src/types/chat.ts must
-    // stay in sync with this array.
-    models: [
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
-      'qwen/qwen3.8-27b',
     ],
   },
 };
