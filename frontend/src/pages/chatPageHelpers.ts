@@ -1,0 +1,266 @@
+// frontend/src/pages/chatPageHelpers.ts
+//
+// Pure helpers extracted from ChatPage.tsx as part of the file-size
+// refactor. Everything in this module is non-React, deterministic and
+// side-effect free (with the sole exception of generateId, which reads
+// the clock and Math.random to produce a locally-unique id).
+//
+// The behavior is byte-for-byte identical to what previously lived
+// inside ChatPage.tsx; this module was created only to keep the page
+// component focused on state, effects and layout.
+
+import { AVAILABLE_MODELS } from '../types/chat';
+import type {
+  ChatApiMessage,
+  ProjectResponse,
+  UIMessage,
+} from '../types/chat';
+import { computePlanDiff } from '../utils/compareResponses';
+import { parseProjectResponse } from '../utils/parseProjectPlan';
+
+// A parsed message entry. In single mode each entry becomes its own row
+// in the feed; in compare mode two entries that share a comparePairId
+// are merged into one row with two sides.
+export interface RenderedMessage {
+  message: UIMessage;
+  parsed: ProjectResponse | null;
+}
+
+// A visual row in the feed. In single mode a row always contains one
+// side. In compare mode, two assistant messages that share a
+// comparePairId are grouped into one row with two sides.
+export interface RenderRow {
+  key: string;
+  sides: RenderedMessage[];
+}
+
+// Default models for compare mode. The first Google model in the list
+// is used as the default for Model B so that the out-of-the-box
+// comparison shows a cross-provider pair (Groq vs Google) rather than
+// two models from the same provider.
+export const DEFAULT_COMPARE_MODEL_A = AVAILABLE_MODELS[0].value;
+export const DEFAULT_COMPARE_MODEL_B =
+  AVAILABLE_MODELS.find((option) => option.value.startsWith('gemini-'))
+    ?.value ??
+  AVAILABLE_MODELS[1]?.value ??
+  AVAILABLE_MODELS[0].value;
+
+// Generates a locally-unique id for a message or a compare pair. The
+// combination of a millisecond timestamp and a random suffix is
+// sufficient for the lifetime of a single browser tab.
+export const generateId = (): string =>
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+
+// Returns the human-readable label for a given model id. Falls back to
+// the raw id when the model is not in AVAILABLE_MODELS (for example,
+// when restoring history written by an older version of the app).
+export function getModelLabel(modelId?: string): string {
+  if (!modelId) {
+    return 'Assistant';
+  }
+  const found = AVAILABLE_MODELS.find((option) => option.value === modelId);
+  return found ? found.label : modelId;
+}
+
+// Converts an assistant message's raw content into a clean,
+// human-readable form suitable for replaying back to the model.
+// Replaying the raw JSON was the root cause of two user-visible bugs:
+//   1. The model, seeing its own JSON as conversation history, started
+//      to echo it with subtle schema drift, which the parser rejected.
+//      The result was raw JSON leaking into the chat feed instead of a
+//      card.
+//   2. Successful plan cards could lose their parse result on
+//      subsequent renders when the surrounding conversation changed.
+// For "answer" responses we simply replay the "text" field. For "plan"
+// responses we render a compact Markdown representation that mirrors
+// what the user actually sees in the card. Unparsable content is passed
+// through unchanged so the model still sees whatever the previous turn
+// produced.
+export function normalizeAssistantContentForHistory(
+  content: string,
+): string {
+  const parsed = parseProjectResponse(content);
+  if (!parsed) {
+    return content;
+  }
+
+  if (parsed.kind === 'answer') {
+    return parsed.text;
+  }
+
+  const lines: string[] = ['## Development Plan', '', '### Summary'];
+  parsed.summary.forEach((bullet) => lines.push(`- ${bullet}`));
+
+  if (parsed.stack.length > 0) {
+    lines.push('', '### Tech Stack');
+    parsed.stack.forEach((area) => {
+      const alternatives = area.options
+        .map((option) =>
+          option.note ? `${option.name} (${option.note})` : option.name,
+        )
+        .join('; ');
+      lines.push(`- **${area.area}**: ${alternatives}`);
+    });
+  }
+
+  parsed.sections.forEach((section) => {
+    lines.push('', `### ${section.title}`);
+    if (section.type === 'table') {
+      lines.push(`| ${section.columns.join(' | ')} |`);
+      lines.push(`| ${section.columns.map(() => '---').join(' | ')} |`);
+      section.rows.forEach((row) => {
+        lines.push(`| ${row.join(' | ')} |`);
+      });
+    } else {
+      section.items.forEach((item) => {
+        lines.push(
+          item.description
+            ? `- **${item.title}**: ${item.description}`
+            : `- ${item.title}`,
+        );
+      });
+    }
+  });
+
+  if (parsed.risks.length > 0) {
+    lines.push('', '### Risks');
+    parsed.risks.forEach((risk) => {
+      const severity = risk.severity ? ` [${risk.severity}]` : '';
+      const description = risk.description ? `: ${risk.description}` : '';
+      lines.push(`- **${risk.title}**${severity}${description}`);
+    });
+  }
+
+  return lines.join('\n');
+}
+
+// Builds the API conversation for a given request.
+//
+// - Single mode (modelFilter === null): every user turn is included.
+//   For historical compare pairs, only the FIRST assistant response of
+//   each pair is kept, so the model never sees two assistant turns in a
+//   row.
+// - Compare mode (modelFilter set): the model sees every user turn and
+//   only its OWN historical assistant responses. This keeps each
+//   model's context self-consistent across turns.
+//
+// In both modes the raw assistant JSON is normalized to a clean
+// human-readable form before being placed into the conversation.
+export function buildConversation(
+  messages: UIMessage[],
+  systemPrompt: string,
+  newUserText: string,
+  modelFilter: string | null,
+): ChatApiMessage[] {
+  const seenPairs = new Set<string>();
+  const turns: ChatApiMessage[] = [];
+
+  for (const message of messages) {
+    if (message.role === 'user') {
+      turns.push({ role: 'user', content: message.content });
+      continue;
+    }
+
+    if (modelFilter !== null) {
+      // Compare mode: keep only this model's prior assistant responses.
+      if (message.modelId === modelFilter) {
+        turns.push({
+          role: 'assistant',
+          content: normalizeAssistantContentForHistory(message.content),
+        });
+      }
+      continue;
+    }
+
+    // Single mode: collapse historical compare pairs to a single
+    // assistant turn. The first message of each pair wins.
+    if (message.comparePairId) {
+      if (seenPairs.has(message.comparePairId)) {
+        continue;
+      }
+      seenPairs.add(message.comparePairId);
+    }
+    turns.push({
+      role: 'assistant',
+      content: normalizeAssistantContentForHistory(message.content),
+    });
+  }
+
+  return [
+    { role: 'system', content: systemPrompt },
+    ...turns,
+    { role: 'user', content: newUserText },
+  ];
+}
+
+// Groups the flat rendered-messages list into visual rows. Consecutive
+// assistant messages that share a comparePairId are merged into a
+// single row with two sides. Everything else becomes a single-side row.
+export function groupIntoRows(entries: RenderedMessage[]): RenderRow[] {
+  const rows: RenderRow[] = [];
+  let index = 0;
+
+  while (index < entries.length) {
+    const current = entries[index];
+    const pairId = current.message.comparePairId;
+
+    if (current.message.role === 'assistant' && pairId) {
+      const sides: RenderedMessage[] = [];
+      while (
+        index < entries.length &&
+        entries[index].message.comparePairId === pairId
+      ) {
+        sides.push(entries[index]);
+        index += 1;
+      }
+      rows.push({ key: pairId, sides });
+      continue;
+    }
+
+    rows.push({ key: current.message.id, sides: [current] });
+    index += 1;
+  }
+
+  return rows;
+}
+
+// Computes a short human-readable description of which top-level blocks
+// diverge between two parsed responses. Returns null when the responses
+// are identical (or when at least one side has not been parsed yet,
+// which happens while either stream is still in flight).
+export function computePairDiffLabel(
+  left: RenderedMessage,
+  right: RenderedMessage,
+): string | null {
+  if (!left.parsed || !right.parsed) {
+    return null;
+  }
+
+  if (left.parsed.kind !== right.parsed.kind) {
+    return 'response format';
+  }
+
+  if (left.parsed.kind === 'answer' && right.parsed.kind === 'answer') {
+    return left.parsed.text === right.parsed.text ? null : 'text';
+  }
+
+  if (left.parsed.kind === 'plan' && right.parsed.kind === 'plan') {
+    const diff = computePlanDiff(left.parsed, right.parsed);
+    const blocks: string[] = [];
+    if (diff.summary) {
+      blocks.push('Summary');
+    }
+    if (diff.stack) {
+      blocks.push('Tech Stack');
+    }
+    if (diff.sections) {
+      blocks.push('Sections');
+    }
+    if (diff.risks) {
+      blocks.push('Risks');
+    }
+    return blocks.length > 0 ? blocks.join(', ') : null;
+  }
+
+  return null;
+}

@@ -30,15 +30,44 @@
 //     localStorage via utils/promptStorage.ts. Clearing the chat history
 //     does NOT reset the prompt settings - they are separate concerns.
 //
+// Stage 8 (Multi-LLM compare mode):
+//   - A "Compare" switch turns the single-model input into a pair of
+//     model selectors (Model A / Model B).
+//   - When compare mode is active, one user message triggers two
+//     PARALLEL requests to the existing POST /api/chat endpoint (one per
+//     selected model). Both responses stream into two assistant
+//     placeholders that share a comparePairId.
+//   - Paired responses are rendered side by side using SplitView. On
+//     md+ screens they appear as two equal columns; on xs they stack.
+//   - A block-level diff (Summary / Tech Stack / Sections / Risks) is
+//     computed between the two parsed plans; when they differ, an
+//     informational Alert above the pair lists the diverging blocks.
+//   - The backend is not modified: the compare mode is a pure frontend
+//     fan-out of two independent SSE streams. Each stream keeps its own
+//     reader and AbortSignal handling; the existing single-model code
+//     path is preserved byte-for-byte.
+//
+// File-size refactor (post-Stage 8):
+//   - Pure helpers (id generation, history normalization, conversation
+//     building, row grouping, pair-diff label, model label lookup) now
+//     live in ./chatPageHelpers.ts.
+//   - Presentational row components (MessageSideContent,
+//     SingleMessageRow, ComparePairRow) now live in
+//     ../components/chat/MessageRows.tsx.
+//   - This file is the orchestrator: state, effects, handlers and the
+//     layout JSX. No behavior changed during the split.
+//
 // History normalization:
 //   - When the conversation is sent to the API, assistant messages are
 //     normalized to a clean human-readable form: "answer" responses are
 //     reduced to their "text" field, "plan" responses are rendered as a
 //     compact Markdown summary. The raw JSON is never replayed to the
 //     model, because doing so caused the model to echo its own JSON with
-//     subtle schema deviations, which the parser then rejected (raw JSON
-//     leaked into the chat) or, worse, corrupted the parse of previously
-//     valid plan cards on re-render.
+//     subtle schema deviations.
+//   - In compare mode, each model receives only its own prior assistant
+//     turns; user turns are shared. In single mode, one response from
+//     each historical pair is kept (the first one), so the context stays
+//     coherent when the user switches back from compare to single.
 //
 // Parse cache:
 //   - parseProjectResponse is invoked at most once per (message id,
@@ -51,15 +80,15 @@
 //   - The message feed (Paper) is the only vertical scroll container in
 //     the session. IdeaCard has no internal scrollbar; an expanded card
 //     grows to its natural height and pushes the surrounding messages
-//     (including Markdown ones) down the column. The feed's own
-//     scrollbar lets the user reach everything that overflows the
-//     viewport.
-//   - Each rendered message is wrapped in a Box with "flexShrink: 0".
-//     Without this, MUI's Card (which sets "overflow: hidden" by default
-//     to clip to its rounded corners) has its automatic minimum height
-//     resolve to 0 inside the column flex container, and flex-shrink
-//     compresses the expanded card back into the viewport instead of
-//     letting it overflow the feed.
+//     (including Markdown ones) down the column.
+//   - Each rendered message is wrapped in a Box with "flexShrink: 0"
+//     (this wrapper now lives inside SingleMessageRow / ComparePairRow,
+//     in components/chat/MessageRows.tsx). Without this, MUI's Card
+//     (which sets "overflow: hidden" by default to clip to its rounded
+//     corners) has its automatic minimum height resolve to 0 inside the
+//     column flex container, and flex-shrink compresses the expanded
+//     card back into the viewport instead of letting it overflow the
+//     feed.
 //
 // MUI v9 notes:
 //   - TextField no longer accepts the legacy "inputProps" / "InputProps"
@@ -67,14 +96,20 @@
 //     "htmlInput" and "input" slots respectively.
 //   - System layout props on Stack / Typography / Chip must be passed
 //     through "sx", not as direct props.
+//   - Switch's onChange is typed as
+//     (event: ChangeEvent<HTMLInputElement>, checked: boolean) => void.
+//     Earlier code used MouseEvent for this handler, which is not
+//     assignable to MUI v9's SwitchProps (TS2322). The handler signature
+//     below uses the correct ChangeEvent type. Behavior is unchanged:
+//     the handler only forwards the boolean "checked" value.
 //
 // React 19 note:
 //   - The global "JSX" namespace was removed from @types/react 19. Use
 //     explicitly imported types (ReactNode, ReactElement) instead of
-//     "JSX.Element". The message variable below is typed as ReactNode,
-//     which is the natural type for anything inserted as JSX children.
+//     "JSX.Element". In this file the child components accept/return
+//     ReactNode from their own signatures.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ChangeEvent } from 'react';
 import {
   Alert,
   Box,
@@ -86,12 +121,14 @@ import {
   DialogContentText,
   DialogTitle,
   FormControl,
+  FormControlLabel,
   IconButton,
   InputAdornment,
   InputLabel,
   MenuItem,
   Paper,
   Select,
+  Switch,
   TextField,
   Tooltip,
   Typography,
@@ -104,8 +141,10 @@ import TuneIcon from '@mui/icons-material/Tune';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import ChatInput from '../components/chat/ChatInput';
-import ChatMessage from '../components/chat/ChatMessage';
-import IdeaCard from '../components/chat/IdeaCard';
+import {
+  ComparePairRow,
+  SingleMessageRow,
+} from '../components/chat/MessageRows';
 import SystemPromptViewer from '../components/chat/SystemPromptViewer';
 import ErrorSnackbar from '../components/common/ErrorSnackbar';
 import { streamChat } from '../services/api';
@@ -126,82 +165,15 @@ import {
   savePromptSettings,
 } from '../utils/promptStorage';
 import type { PromptSettings } from '../utils/promptStorage';
-
-const generateId = (): string =>
-  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
-
-interface RenderedMessage {
-  message: UIMessage;
-  parsed: ProjectResponse | null;
-}
-
-// Converts an assistant message's raw content into a clean, human-readable
-// form suitable for replaying back to the model. Replaying the raw JSON was
-// the root cause of two user-visible bugs:
-//   1. The model, seeing its own JSON as conversation history, started to
-//      echo it with subtle schema drift, which the parser rejected. The
-//      result was raw JSON leaking into the chat feed instead of a card.
-//   2. Successful plan cards could lose their parse result on subsequent
-//      renders when the surrounding conversation changed.
-// For "answer" responses we simply replay the "text" field. For "plan"
-// responses we render a compact Markdown representation that mirrors what
-// the user actually sees in the card. Unparsable content is passed through
-// unchanged so the model still sees whatever the previous turn produced.
-function normalizeAssistantContentForHistory(content: string): string {
-  const parsed = parseProjectResponse(content);
-  if (!parsed) {
-    return content;
-  }
-
-  if (parsed.kind === 'answer') {
-    return parsed.text;
-  }
-
-  const lines: string[] = ['## Development Plan', '', '### Summary'];
-  parsed.summary.forEach((bullet) => lines.push(`- ${bullet}`));
-
-  if (parsed.stack.length > 0) {
-    lines.push('', '### Tech Stack');
-    parsed.stack.forEach((area) => {
-      const alternatives = area.options
-        .map((option) =>
-          option.note ? `${option.name} (${option.note})` : option.name,
-        )
-        .join('; ');
-      lines.push(`- **${area.area}**: ${alternatives}`);
-    });
-  }
-
-  parsed.sections.forEach((section) => {
-    lines.push('', `### ${section.title}`);
-    if (section.type === 'table') {
-      lines.push(`| ${section.columns.join(' | ')} |`);
-      lines.push(`| ${section.columns.map(() => '---').join(' | ')} |`);
-      section.rows.forEach((row) => {
-        lines.push(`| ${row.join(' | ')} |`);
-      });
-    } else {
-      section.items.forEach((item) => {
-        lines.push(
-          item.description
-            ? `- **${item.title}**: ${item.description}`
-            : `- ${item.title}`,
-        );
-      });
-    }
-  });
-
-  if (parsed.risks.length > 0) {
-    lines.push('', '### Risks');
-    parsed.risks.forEach((risk) => {
-      const severity = risk.severity ? ` [${risk.severity}]` : '';
-      const description = risk.description ? `: ${risk.description}` : '';
-      lines.push(`- **${risk.title}**${severity}${description}`);
-    });
-  }
-
-  return lines.join('\n');
-}
+import {
+  DEFAULT_COMPARE_MODEL_A,
+  DEFAULT_COMPARE_MODEL_B,
+  buildConversation,
+  computePairDiffLabel,
+  generateId,
+  groupIntoRows,
+} from './chatPageHelpers';
+import type { RenderedMessage, RenderRow } from './chatPageHelpers';
 
 function ChatPage() {
   const [messages, setMessages] = useState<UIMessage[]>(() => loadHistory());
@@ -217,6 +189,14 @@ function ChatPage() {
     loadPromptSettings(),
   );
   const [isPromptDialogOpen, setIsPromptDialogOpen] = useState(false);
+  // Stage 8: compare mode state.
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareModelA, setCompareModelA] = useState<string>(
+    DEFAULT_COMPARE_MODEL_A,
+  );
+  const [compareModelB, setCompareModelB] = useState<string>(
+    DEFAULT_COMPARE_MODEL_B,
+  );
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Per-message parse cache. Keyed by message id; the stored entry is
@@ -296,6 +276,103 @@ function ChatPage() {
         timestamp: Date.now(),
       };
 
+      if (compareMode) {
+        // Compare mode: create a shared pair id, two assistant
+        // placeholders, and fire two parallel streams. Each stream is
+        // independent (its own fetch / reader / AbortSignal handling in
+        // services/api.ts), so the existing single-mode machinery is
+        // reused as-is.
+        const pairId = generateId();
+        const modelA = compareModelA;
+        const modelB = compareModelB;
+
+        const placeholderA: UIMessage = {
+          id: generateId(),
+          role: 'assistant',
+          content: '',
+          isStreaming: true,
+          timestamp: Date.now(),
+          modelId: modelA,
+          comparePairId: pairId,
+        };
+        const placeholderB: UIMessage = {
+          id: generateId(),
+          role: 'assistant',
+          content: '',
+          isStreaming: true,
+          timestamp: Date.now(),
+          modelId: modelB,
+          comparePairId: pairId,
+        };
+
+        const conversationA = buildConversation(
+          messages,
+          systemPrompt,
+          text,
+          modelA,
+        );
+        const conversationB = buildConversation(
+          messages,
+          systemPrompt,
+          text,
+          modelB,
+        );
+
+        setMessages((prev) => [
+          ...prev,
+          userMessage,
+          placeholderA,
+          placeholderB,
+        ]);
+        setIsStreaming(true);
+
+        const runStream = async (
+          model: string,
+          conversation: ChatApiMessage[],
+          targetId: string,
+        ): Promise<void> => {
+          try {
+            await streamChat({
+              messages: conversation,
+              model,
+              onChunk: (chunk) => {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === targetId
+                      ? { ...m, content: m.content + chunk }
+                      : m,
+                  ),
+                );
+              },
+              onError: (message) => {
+                setErrorMessage(message);
+              },
+            });
+          } catch (err) {
+            const message =
+              err instanceof Error ? err.message : 'Unexpected error';
+            setErrorMessage(message);
+          } finally {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === targetId ? { ...m, isStreaming: false } : m,
+              ),
+            );
+          }
+        };
+
+        try {
+          await Promise.all([
+            runStream(modelA, conversationA, placeholderA.id),
+            runStream(modelB, conversationB, placeholderB.id),
+          ]);
+        } finally {
+          setIsStreaming(false);
+        }
+        return;
+      }
+
+      // Single mode (unchanged behavior).
       const assistantId = generateId();
       const assistantPlaceholder: UIMessage = {
         id: assistantId,
@@ -305,22 +382,12 @@ function ChatPage() {
         timestamp: Date.now(),
       };
 
-      // Normalize assistant history before sending it upstream. This
-      // prevents the model from seeing (and then echoing) its own raw JSON,
-      // which previously caused schema drift and parse failures.
-      const conversationForApi: ChatApiMessage[] = [
-        { role: 'system', content: systemPrompt },
-        ...messages.map(
-          (m): ChatApiMessage => ({
-            role: m.role,
-            content:
-              m.role === 'assistant'
-                ? normalizeAssistantContentForHistory(m.content)
-                : m.content,
-          }),
-        ),
-        { role: 'user', content: text },
-      ];
+      const conversationForApi = buildConversation(
+        messages,
+        systemPrompt,
+        text,
+        null,
+      );
 
       setMessages((prev) => [...prev, userMessage, assistantPlaceholder]);
       setIsStreaming(true);
@@ -355,7 +422,14 @@ function ChatPage() {
         setIsStreaming(false);
       }
     },
-    [messages, selectedModel, systemPrompt],
+    [
+      messages,
+      selectedModel,
+      systemPrompt,
+      compareMode,
+      compareModelA,
+      compareModelB,
+    ],
   );
 
   // Pre-parse each finished assistant message. The result is cached per
@@ -389,7 +463,16 @@ function ChatPage() {
     });
   }, [messages]);
 
-  // Ids of messages that render as collapsible plan cards.
+  // Group flat rendered messages into visual rows so that compare pairs
+  // are rendered as a single unit (side by side) rather than as two
+  // independent stacked messages.
+  const renderedRows = useMemo<RenderRow[]>(
+    () => groupIntoRows(renderedMessages),
+    [renderedMessages],
+  );
+
+  // Ids of messages that render as collapsible plan cards. Includes both
+  // single-mode plans and per-side plans inside compare pairs.
   const planIds = useMemo(
     () =>
       renderedMessages
@@ -424,18 +507,33 @@ function ChatPage() {
   }, [planIds]);
 
   // Filter messages by search query. Searches the raw message content,
-  // which includes all text hidden inside collapsed plan cards.
+  // which includes all text hidden inside collapsed plan cards. In
+  // compare mode, a row is kept if ANY of its sides match, so a matched
+  // pair remains displayed as a pair.
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const isSearching = trimmedQuery.length > 0;
 
-  const visibleMessages = useMemo(() => {
+  const visibleRows = useMemo(() => {
     if (!trimmedQuery) {
-      return renderedMessages;
+      return renderedRows;
     }
-    return renderedMessages.filter(({ message }) =>
-      message.content.toLowerCase().includes(trimmedQuery),
+    return renderedRows.filter((row) =>
+      row.sides.some(({ message }) =>
+        message.content.toLowerCase().includes(trimmedQuery),
+      ),
     );
-  }, [renderedMessages, trimmedQuery]);
+  }, [renderedRows, trimmedQuery]);
+
+  // Switch's onChange receives a ChangeEvent<HTMLInputElement>, not a
+  // MouseEvent. Using the correct type keeps the handler assignable to
+  // MUI v9's SwitchProps without any casts. The handler only forwards
+  // the boolean "checked" value to state, so behavior is unchanged.
+  const handleCompareModeChange = useCallback(
+    (_event: ChangeEvent<HTMLInputElement>, checked: boolean): void => {
+      setCompareMode(checked);
+    },
+    [],
+  );
 
   const canClearHistory = messages.length > 0 && !isStreaming;
 
@@ -503,23 +601,75 @@ function ChatPage() {
             </Button>
           ) : null}
 
-          <FormControl size="small" sx={{ minWidth: 240 }}>
-            <InputLabel id="model-select-label">Model</InputLabel>
-            <Select
-              labelId="model-select-label"
-              id="model-select"
-              value={selectedModel}
-              label="Model"
-              onChange={handleModelChange}
-              disabled={isStreaming}
-            >
-              {AVAILABLE_MODELS.map((option) => (
-                <MenuItem key={option.value} value={option.value}>
-                  {option.label}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
+          <FormControlLabel
+            control={
+              <Switch
+                size="small"
+                checked={compareMode}
+                onChange={handleCompareModeChange}
+                disabled={isStreaming}
+              />
+            }
+            label="Compare"
+          />
+
+          {compareMode ? (
+            <>
+              <FormControl size="small" sx={{ minWidth: 200 }}>
+                <InputLabel id="compare-model-a-label">Model A</InputLabel>
+                <Select
+                  labelId="compare-model-a-label"
+                  id="compare-model-a-select"
+                  value={compareModelA}
+                  label="Model A"
+                  onChange={(event) => setCompareModelA(event.target.value)}
+                  disabled={isStreaming}
+                >
+                  {AVAILABLE_MODELS.map((option) => (
+                    <MenuItem key={option.value} value={option.value}>
+                      {option.label}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+
+              <FormControl size="small" sx={{ minWidth: 200 }}>
+                <InputLabel id="compare-model-b-label">Model B</InputLabel>
+                <Select
+                  labelId="compare-model-b-label"
+                  id="compare-model-b-select"
+                  value={compareModelB}
+                  label="Model B"
+                  onChange={(event) => setCompareModelB(event.target.value)}
+                  disabled={isStreaming}
+                >
+                  {AVAILABLE_MODELS.map((option) => (
+                    <MenuItem key={option.value} value={option.value}>
+                      {option.label}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </>
+          ) : (
+            <FormControl size="small" sx={{ minWidth: 240 }}>
+              <InputLabel id="model-select-label">Model</InputLabel>
+              <Select
+                labelId="model-select-label"
+                id="model-select"
+                value={selectedModel}
+                label="Model"
+                onChange={handleModelChange}
+                disabled={isStreaming}
+              >
+                {AVAILABLE_MODELS.map((option) => (
+                  <MenuItem key={option.value} value={option.value}>
+                    {option.label}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
 
           <Tooltip title="System prompt">
             <span>
@@ -587,7 +737,7 @@ function ChatPage() {
               plan, or ask a technical question.
             </Typography>
           </Box>
-        ) : visibleMessages.length === 0 ? (
+        ) : visibleRows.length === 0 ? (
           <Box
             sx={{
               flex: 1,
@@ -603,36 +753,33 @@ function ChatPage() {
             </Typography>
           </Box>
         ) : (
-          visibleMessages.map(({ message, parsed }) => {
-            let content: ReactNode;
-            if (parsed?.kind === 'plan') {
-              // During an active search, always reveal the full plan so the
-              // matched (possibly hidden) content is visible to the user.
-              const isExpanded = isSearching || expandedIds.has(message.id);
-              content = (
-                <IdeaCard
-                  plan={parsed}
-                  expanded={isExpanded}
-                  onToggle={() => handleToggleCard(message.id)}
+          visibleRows.map((row) => {
+            if (row.sides.length === 1) {
+              return (
+                <SingleMessageRow
+                  key={row.key}
+                  side={row.sides[0]}
+                  isSearching={isSearching}
+                  expandedIds={expandedIds}
+                  onToggleCard={handleToggleCard}
                 />
               );
-            } else if (parsed?.kind === 'answer') {
-              content = (
-                <ChatMessage message={{ ...message, content: parsed.text }} />
-              );
-            } else {
-              content = <ChatMessage message={message} />;
             }
 
-            // "flexShrink: 0" is critical. MUI's Card sets
-            // "overflow: hidden" by default, which forces the flex item's
-            // automatic minimum height to resolve to 0 inside the column
-            // flex container. Without this wrapper, an expanded card would
-            // be compressed by flex-shrink instead of overflowing the feed.
+            const left = row.sides[0];
+            const right = row.sides[1] ?? row.sides[0];
+            const diffLabel = computePairDiffLabel(left, right);
+
             return (
-              <Box key={message.id} sx={{ flexShrink: 0 }}>
-                {content}
-              </Box>
+              <ComparePairRow
+                key={row.key}
+                left={left}
+                right={right}
+                diffLabel={diffLabel}
+                isSearching={isSearching}
+                expandedIds={expandedIds}
+                onToggleCard={handleToggleCard}
+              />
             );
           })
         )}

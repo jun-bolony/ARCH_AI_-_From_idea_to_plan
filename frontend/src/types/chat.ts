@@ -9,6 +9,14 @@ export interface UIMessage {
   keyIdeas?: string[];
   isStreaming?: boolean;
   timestamp: number;
+  // Which model produced this assistant response. Set only for assistant
+  // messages that were generated in compare mode. Undefined for user
+  // messages and for assistant messages produced in single mode.
+  modelId?: string;
+  // Groups two assistant responses that belong to the same user turn in
+  // compare mode. ChatPage renders all consecutive messages sharing the
+  // same comparePairId as a single visual pair inside a SplitView.
+  comparePairId?: string;
 }
 
 export interface ChatApiMessage {
@@ -94,8 +102,8 @@ export interface ProjectAnswer {
 
 export type ProjectResponse = ProjectPlan | ProjectAnswer;
 
-// Available models shown in the model selector.
-// Kept in sync with backend/src/config/aiProviders.ts.
+// Available models shown in the model selector. Kept in sync with
+// backend/src/config/aiProviders.ts.
 //
 // Ordering: Groq models first, then Google models. ChatPage initializes
 // selectedModel to AVAILABLE_MODELS[0].value, so the first entry here is
