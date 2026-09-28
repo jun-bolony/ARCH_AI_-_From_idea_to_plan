@@ -62,6 +62,20 @@ export function getModelLabel(modelId?: string): string {
   return found ? found.label : modelId;
 }
 
+// Formats a latency value (in milliseconds) into a compact human
+// readable string. Values below one second are shown as "Nms", longer
+// values as "N.NNs". Used by MessageMetricsBar and SessionDashboard
+// (Stage 9).
+export function formatLatency(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) {
+    return '-';
+  }
+  if (ms < 1000) {
+    return `${Math.round(ms)}ms`;
+  }
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
 // Converts an assistant message's raw content into a clean,
 // human-readable form suitable for replaying back to the model.
 // Replaying the raw JSON was the root cause of two user-visible bugs:

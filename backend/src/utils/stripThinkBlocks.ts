@@ -2,6 +2,13 @@
 // emitted by some models (e.g. Qwen). Handles tags split across
 // chunk boundaries while preserving incremental streaming of the
 // surrounding text.
+//
+// The filter operates on StreamChunk items. Content chunks pass through
+// the think-block state machine; usage chunks are forwarded unchanged
+// (they always arrive after all content chunks, so the state machine is
+// already in a safe state by then).
+
+import type { StreamChunk } from '../types/chat';
 
 const OPEN_TAG = '<think>';
 const CLOSE_TAG = '</think>';
@@ -20,13 +27,21 @@ function partialTagSuffixLength(buffer: string, tag: string): number {
 }
 
 export async function* stripThinkBlocks(
-  source: AsyncGenerator<string>
-): AsyncGenerator<string> {
+  source: AsyncGenerator<StreamChunk>
+): AsyncGenerator<StreamChunk> {
   let buffer = '';
   let inThink = false;
 
   for await (const chunk of source) {
-    buffer += chunk;
+    if (chunk.type === 'usage') {
+      // Usage chunks are not content and pass through the filter
+      // untouched. Providers always emit them after the last content
+      // chunk, so no buffered content can be pending at this point.
+      yield chunk;
+      continue;
+    }
+
+    buffer += chunk.text;
 
     // Drain the buffer as far as the current state allows.
     while (buffer.length > 0) {
@@ -48,7 +63,7 @@ export async function* stripThinkBlocks(
       const openIdx = buffer.indexOf(OPEN_TAG);
       if (openIdx !== -1) {
         if (openIdx > 0) {
-          yield buffer.slice(0, openIdx);
+          yield { type: 'content', text: buffer.slice(0, openIdx) };
         }
         buffer = buffer.slice(openIdx + OPEN_TAG.length);
         inThink = true;
@@ -61,7 +76,7 @@ export async function* stripThinkBlocks(
       const safe =
         partialLen > 0 ? buffer.slice(0, buffer.length - partialLen) : buffer;
       if (safe) {
-        yield safe;
+        yield { type: 'content', text: safe };
       }
       buffer = partialLen > 0 ? buffer.slice(buffer.length - partialLen) : '';
       break;
@@ -71,6 +86,6 @@ export async function* stripThinkBlocks(
   // Flush any remaining text when the stream ends outside a think block.
   // A leftover partial tag prefix (malformed model output) is dropped.
   if (!inThink && buffer) {
-    yield buffer;
+    yield { type: 'content', text: buffer };
   }
 }

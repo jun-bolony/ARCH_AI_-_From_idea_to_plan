@@ -2,7 +2,7 @@
 // In development requests go through the Vite proxy (/api -> http://localhost:3000).
 // In production the base URL is taken from VITE_API_URL.
 
-import type { ChatApiMessage, ChatRequest } from '../types/chat';
+import type { ChatApiMessage, ChatRequest, TokenUsage } from '../types/chat';
 
 const RAW_BASE_URL: string = import.meta.env.VITE_API_URL || '';
 const BASE_URL: string = RAW_BASE_URL.replace(/\/+$/, '');
@@ -11,6 +11,10 @@ export interface StreamChatOptions {
   messages: ChatApiMessage[];
   model?: string;
   onChunk: (content: string) => void;
+  // Stage 9: optional callback invoked once, when the final usage chunk
+  // arrives from the backend. Providers that do not report usage simply
+  // never call it, and the caller's metrics object stays empty.
+  onUsage?: (usage: TokenUsage) => void;
   onDone?: () => void;
   onError?: (message: string) => void;
   signal?: AbortSignal;
@@ -26,11 +30,39 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+// Validates an unknown value parsed from the SSE stream as a TokenUsage
+// payload. Returns the typed object when all three counters are present
+// and numeric, and null otherwise.
+function parseUsagePayload(value: unknown): TokenUsage | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const raw = value as {
+    promptTokens?: unknown;
+    completionTokens?: unknown;
+    totalTokens?: unknown;
+  };
+  if (
+    typeof raw.promptTokens !== 'number' ||
+    typeof raw.completionTokens !== 'number' ||
+    typeof raw.totalTokens !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    promptTokens: raw.promptTokens,
+    completionTokens: raw.completionTokens,
+    totalTokens: raw.totalTokens,
+  };
+}
+
 // Sends messages to POST /api/chat and consumes the SSE stream.
 // Each SSE line looks like: data: {"content":"..."}\n\n
+// A single usage line may arrive before termination:
+//   data: {"usage":{"promptTokens":N,"completionTokens":M,"totalTokens":K}}\n\n
 // Stream termination marker: data: [DONE]\n\n
 export async function streamChat(options: StreamChatOptions): Promise<void> {
-  const { messages, model, onChunk, onDone, onError, signal } = options;
+  const { messages, model, onChunk, onUsage, onDone, onError, signal } = options;
 
   // The caller already aborted before we even started; do nothing.
   if (signal?.aborted) {
@@ -121,6 +153,7 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
           const parsed = JSON.parse(payload) as {
             content?: string;
             error?: string;
+            usage?: unknown;
           };
 
           if (typeof parsed.error === 'string' && parsed.error.length > 0) {
@@ -130,6 +163,16 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
 
           if (typeof parsed.content === 'string') {
             onChunk(parsed.content);
+            continue;
+          }
+
+          // Stage 9: usage payload is emitted at most once per stream,
+          // immediately before the [DONE] marker.
+          if (parsed.usage !== undefined) {
+            const usage = parseUsagePayload(parsed.usage);
+            if (usage) {
+              onUsage?.(usage);
+            }
           }
         } catch {
           // Skip malformed SSE payloads without breaking the stream.

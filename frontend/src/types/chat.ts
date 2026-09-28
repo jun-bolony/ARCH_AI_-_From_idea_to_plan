@@ -2,6 +2,27 @@
 
 export type ChatRole = 'user' | 'assistant';
 
+// Token accounting for a single assistant response, as reported by the
+// upstream provider. Populated from the final SSE chunk emitted by
+// POST /api/chat (Stage 9).
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+// End-to-end metrics for one assistant response. latencyMs is measured
+// on the client around the streamChat() call; the token counters come
+// from the backend's final usage chunk.
+export interface MessageMetrics extends TokenUsage {
+  latencyMs: number;
+}
+
+// Per-response rating. "saved" means the user wants to keep this
+// answer; "dismissed" means the user explicitly discarded it. The
+// field is optional: an unrated response has no feedback.
+export type MessageFeedback = 'saved' | 'dismissed';
+
 export interface UIMessage {
   id: string;
   role: ChatRole;
@@ -17,6 +38,14 @@ export interface UIMessage {
   // compare mode. ChatPage renders all consecutive messages sharing the
   // same comparePairId as a single visual pair inside a SplitView.
   comparePairId?: string;
+  // Stage 9: latency and token accounting, populated once the response
+  // has finished streaming (or undefined when the stream ended with an
+  // error before the final usage chunk arrived). Persisted in
+  // sessionStorage together with the rest of the message.
+  metrics?: MessageMetrics;
+  // Stage 9: per-response rating. Undefined until the user clicks
+  // either Save or Dismiss. Persisted in sessionStorage.
+  feedback?: MessageFeedback;
 }
 
 export interface ChatApiMessage {

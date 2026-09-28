@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
 import type { ProviderConfig } from '../../config/aiProviders';
-import type { ChatMessage } from '../../types/chat';
+import type { ChatMessage, StreamChunk, TokenUsage } from '../../types/chat';
 
 // Universal provider for every OpenAI SDK-compatible upstream.
 //
@@ -168,7 +168,7 @@ export async function* streamChatCompletion(
   model: string,
   config: ProviderConfig,
   signal?: AbortSignal
-): AsyncGenerator<string> {
+): AsyncGenerator<StreamChunk> {
   const client = getClient(config);
   let lastError: Error | undefined;
 
@@ -209,9 +209,21 @@ export async function* streamChatCompletion(
           // which isRetryableError() above treats as a retryable
           // condition.
           response_format: { type: 'json_object' },
+          // Ask the upstream to include a usage summary in the final
+          // SSE chunk. This is standard OpenAI API behavior and every
+          // supported OpenAI-compatible provider (currently Groq)
+          // honors it. The final chunk carries an empty "choices"
+          // array and a populated "usage" object. Stage 9 uses this
+          // to display per-response token accounting.
+          stream_options: { include_usage: true },
         },
         { signal }
       );
+
+      // Token accounting from the final stream chunk. We keep the
+      // latest snapshot (there is only one, on the terminal chunk)
+      // and emit it once, after the last content chunk.
+      let lastUsage: TokenUsage | undefined;
 
       for await (const chunk of stream) {
         if (signal?.aborted) {
@@ -225,8 +237,21 @@ export async function* streamChatCompletion(
         const content = chunk.choices[0]?.delta?.content || '';
         if (content) {
           hasYielded = true;
-          yield content;
+          yield { type: 'content', text: content };
         }
+        if (chunk.usage) {
+          lastUsage = {
+            promptTokens: chunk.usage.prompt_tokens,
+            completionTokens: chunk.usage.completion_tokens,
+            totalTokens: chunk.usage.total_tokens,
+          };
+        }
+      }
+
+      // Never emit usage after an abort: the client has already
+      // stopped listening and the counters would be meaningless.
+      if (lastUsage && !signal?.aborted) {
+        yield { type: 'usage', usage: lastUsage };
       }
 
       // Stream finished cleanly; leave the retry loop.

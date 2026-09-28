@@ -2,7 +2,7 @@ import { getProviderForModel, getDefaultModel } from '../config/aiProviders';
 import * as googleProvider from './providers/googleProvider';
 import * as openaiCompatibleProvider from './providers/openaiCompatibleProvider';
 import { stripThinkBlocks } from '../utils/stripThinkBlocks';
-import type { ChatMessage } from '../types/chat';
+import type { ChatMessage, StreamChunk } from '../types/chat';
 
 // Streams a chat completion from the appropriate provider.
 // The provider is selected based on the requested model.
@@ -19,15 +19,20 @@ import type { ChatMessage } from '../types/chat';
 //   - 'openai-compatible' -> openaiCompatibleProvider (shared OpenAI SDK
 //                            wrapper for Groq and any future
 //                            OpenAI-compatible provider)
+//
+// Stage 9: the generator now yields StreamChunk items instead of raw
+// strings. Content chunks carry the streamed text; an optional final
+// usage chunk carries the token accounting for the response. The
+// controller turns each kind into a distinct SSE payload.
 export async function* streamChatCompletion(
   messages: ChatMessage[],
   model?: string,
   signal?: AbortSignal
-): AsyncGenerator<string> {
+): AsyncGenerator<StreamChunk> {
   const effectiveModel = model ?? getDefaultModel();
   const provider = getProviderForModel(effectiveModel);
 
-  let source: AsyncGenerator<string>;
+  let source: AsyncGenerator<StreamChunk>;
 
   if (provider.sdk === 'google-native') {
     source = googleProvider.streamChatCompletion(

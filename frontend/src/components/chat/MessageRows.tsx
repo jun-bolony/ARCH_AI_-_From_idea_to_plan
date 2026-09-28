@@ -5,8 +5,8 @@
 //
 // This module owns the visual structure of a single message row and of
 // a compare pair row, but it does not own any application state. All
-// state (expandedIds, search query flag, toggle handler) is passed in
-// as props by ChatPage.
+// state (expandedIds, search query flag, toggle handler, feedback
+// handler) is passed in as props by ChatPage.
 //
 // The wrapper Box with "flexShrink: 0" is part of each row so the
 // single-scroll feed contract continues to hold: an expanded card grows
@@ -14,20 +14,28 @@
 // never gets compressed by the column flex container. MUI's Card sets
 // "overflow: hidden" by default, which would otherwise resolve its
 // automatic minimum height to 0 inside a column flex parent.
+//
+// Stage 9: MessageSideContent now also renders MessageMetricsBar below
+// the response content when the message has finished streaming and has
+// metrics attached. The feedback handler is threaded through from
+// ChatPage via the onFeedback prop.
 
 import { Alert, Box, Chip } from '@mui/material';
 import type { ReactNode } from 'react';
 import ChatMessage from './ChatMessage';
 import IdeaCard from './IdeaCard';
+import MessageMetricsBar from './MessageMetricsBar';
 import SplitView from './SplitView';
 import { getModelLabel } from '../../pages/chatPageHelpers';
 import type { RenderedMessage } from '../../pages/chatPageHelpers';
+import type { MessageFeedback } from '../../types/chat';
 
 interface MessageSideContentProps {
   side: RenderedMessage;
   isSearching: boolean;
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
+  onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
 }
 
 // Renders one side of a row (either a single message or one half of a
@@ -35,30 +43,51 @@ interface MessageSideContentProps {
 //   - "plan"   -> IdeaCard (collapsible)
 //   - "answer" -> ChatMessage with content replaced by parsed.text
 //   - else     -> ChatMessage with the raw message content
+// When the message is a finished assistant response with metrics, a
+// compact MessageMetricsBar is rendered below the content.
 export function MessageSideContent({
   side,
   isSearching,
   expandedIds,
   onToggleCard,
+  onFeedback,
 }: MessageSideContentProps): ReactNode {
   const { message, parsed } = side;
 
+  let content: ReactNode;
   if (parsed?.kind === 'plan') {
     const isExpanded = isSearching || expandedIds.has(message.id);
-    return (
+    content = (
       <IdeaCard
         plan={parsed}
         expanded={isExpanded}
         onToggle={() => onToggleCard(message.id)}
       />
     );
+  } else if (parsed?.kind === 'answer') {
+    content = <ChatMessage message={{ ...message, content: parsed.text }} />;
+  } else {
+    content = <ChatMessage message={message} />;
   }
 
-  if (parsed?.kind === 'answer') {
-    return <ChatMessage message={{ ...message, content: parsed.text }} />;
-  }
+  const metrics = message.metrics;
+  const showMetrics =
+    message.role === 'assistant' &&
+    !message.isStreaming &&
+    metrics !== undefined;
 
-  return <ChatMessage message={message} />;
+  return (
+    <>
+      {content}
+      {showMetrics && metrics ? (
+        <MessageMetricsBar
+          metrics={metrics}
+          feedback={message.feedback}
+          onFeedback={(fb) => onFeedback(message.id, fb)}
+        />
+      ) : null}
+    </>
+  );
 }
 
 interface SingleMessageRowProps {
@@ -66,6 +95,7 @@ interface SingleMessageRowProps {
   isSearching: boolean;
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
+  onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
 }
 
 // Renders a row that contains exactly one message (a user message, or a
@@ -75,6 +105,7 @@ export function SingleMessageRow({
   isSearching,
   expandedIds,
   onToggleCard,
+  onFeedback,
 }: SingleMessageRowProps): ReactNode {
   return (
     <Box sx={{ flexShrink: 0 }}>
@@ -83,6 +114,7 @@ export function SingleMessageRow({
         isSearching={isSearching}
         expandedIds={expandedIds}
         onToggleCard={onToggleCard}
+        onFeedback={onFeedback}
       />
     </Box>
   );
@@ -95,6 +127,7 @@ interface ComparePairRowProps {
   isSearching: boolean;
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
+  onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
 }
 
 // Renders one compare pair: an optional "Differs: ..." alert, followed
@@ -106,6 +139,7 @@ export function ComparePairRow({
   isSearching,
   expandedIds,
   onToggleCard,
+  onFeedback,
 }: ComparePairRowProps): ReactNode {
   return (
     <Box sx={{ flexShrink: 0 }}>
@@ -130,6 +164,7 @@ export function ComparePairRow({
               isSearching={isSearching}
               expandedIds={expandedIds}
               onToggleCard={onToggleCard}
+              onFeedback={onFeedback}
             />
           </Box>
         }
@@ -148,6 +183,7 @@ export function ComparePairRow({
               isSearching={isSearching}
               expandedIds={expandedIds}
               onToggleCard={onToggleCard}
+              onFeedback={onFeedback}
             />
           </Box>
         }

@@ -36,7 +36,16 @@ export const chat = asyncHandler(async (req: Request, res: Response) => {
       if (clientDisconnected || res.writableEnded) {
         break;
       }
-      res.write(`data: ${JSON.stringify({ content: chunk })}\n\n`);
+      if (chunk.type === 'content') {
+        res.write(`data: ${JSON.stringify({ content: chunk.text })}\n\n`);
+      } else if (chunk.type === 'usage') {
+        // Stage 9: emit the token accounting exactly once, immediately
+        // before the terminal [DONE] marker. The frontend consumes it
+        // to render per-message metrics (latency + prompt/completion
+        // tokens). Clients that do not understand the field simply
+        // ignore it, so the change is backward-compatible.
+        res.write(`data: ${JSON.stringify({ usage: chunk.usage })}\n\n`);
+      }
     }
 
     if (!clientDisconnected && !res.writableEnded) {

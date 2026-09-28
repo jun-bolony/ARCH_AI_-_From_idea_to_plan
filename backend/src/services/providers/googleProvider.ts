@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { getProviderByName } from '../../config/aiProviders';
-import type { ChatMessage } from '../../types/chat';
+import type { ChatMessage, StreamChunk, TokenUsage } from '../../types/chat';
 
 const config = getProviderByName('google');
 const apiKey = process.env[config.apiKeyEnvVar];
@@ -255,7 +255,7 @@ export async function* streamChatCompletion(
   messages: ChatMessage[],
   model: string = config.defaultModel,
   signal?: AbortSignal
-): AsyncGenerator<string> {
+): AsyncGenerator<StreamChunk> {
   const { systemInstruction, contents } = toGeminiContents(messages);
 
   let lastError: Error | undefined;
@@ -264,6 +264,14 @@ export async function* streamChatCompletion(
     if (signal?.aborted) {
       throw new Error('Request aborted');
     }
+
+    // Tracks whether any content has already been yielded to the
+    // caller in this attempt. A retry is only safe while this flag is
+    // false, because the client would otherwise see a duplicated
+    // prefix (the stream is one-way; already-delivered tokens cannot
+    // be taken back). This mirrors the same guard in the
+    // OpenAI-compatible provider.
+    let hasYielded = false;
 
     try {
       const response = await ai.models.generateContentStream({
@@ -283,14 +291,35 @@ export async function* streamChatCompletion(
         },
       });
 
+      // The native SDK attaches usageMetadata to the stream chunks
+      // with cumulative counters. We keep the latest snapshot and
+      // emit it once, after the last content chunk, as a dedicated
+      // "usage" chunk.
+      let lastUsage: TokenUsage | undefined;
+
       for await (const chunk of response) {
         if (signal?.aborted) {
           break;
         }
         const text = chunk.text;
         if (text) {
-          yield text;
+          hasYielded = true;
+          yield { type: 'content', text };
         }
+        const usage = chunk.usageMetadata;
+        if (usage) {
+          lastUsage = {
+            promptTokens: usage.promptTokenCount ?? 0,
+            completionTokens: usage.candidatesTokenCount ?? 0,
+            totalTokens: usage.totalTokenCount ?? 0,
+          };
+        }
+      }
+
+      // Never emit usage after an abort: the client has already
+      // stopped listening and the counters would be meaningless.
+      if (lastUsage && !signal?.aborted) {
+        yield { type: 'usage', usage: lastUsage };
       }
 
       // Stream finished cleanly; leave the retry loop.
@@ -305,7 +334,8 @@ export async function* streamChatCompletion(
       lastError =
         error instanceof Error ? error : new Error('Unknown AI service error');
 
-      const canRetry = isRetryableError(error) && attempt < MAX_RETRIES;
+      const canRetry =
+        !hasYielded && isRetryableError(error) && attempt < MAX_RETRIES;
       if (!canRetry) {
         throw new Error(`Google AI service error: ${lastError.message}`);
       }

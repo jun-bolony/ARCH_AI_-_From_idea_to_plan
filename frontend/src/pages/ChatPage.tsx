@@ -47,10 +47,22 @@
 //     reader and AbortSignal handling; the existing single-model code
 //     path is preserved byte-for-byte.
 //
+// Stage 9 (Metrics and quality assessment):
+//   - Each assistant response is timed on the client (from the moment
+//     streamChat() is invoked to the moment the [DONE] marker arrives).
+//   - Token usage is delivered by the backend as a final SSE chunk
+//     (see chatController.ts) and attached to the message.
+//   - MessageMetricsBar renders latency + tokens + Save / Dismiss
+//     controls below each finished response.
+//   - SessionDashboard renders aggregate stats above the feed:
+//     average latency, total tokens, saved / rated.
+//   - Metrics and feedback are persisted to sessionStorage together
+//     with the rest of the message.
+//
 // File-size refactor (post-Stage 8):
 //   - Pure helpers (id generation, history normalization, conversation
-//     building, row grouping, pair-diff label, model label lookup) now
-//     live in ./chatPageHelpers.ts.
+//     building, row grouping, pair-diff label, model label lookup,
+//     latency formatting) now live in ./chatPageHelpers.ts.
 //   - Presentational row components (MessageSideContent,
 //     SingleMessageRow, ComparePairRow) now live in
 //     ../components/chat/MessageRows.tsx.
@@ -145,13 +157,18 @@ import {
   ComparePairRow,
   SingleMessageRow,
 } from '../components/chat/MessageRows';
+import SessionDashboard from '../components/chat/SessionDashboard';
+import type { SessionStats } from '../components/chat/SessionDashboard';
 import SystemPromptViewer from '../components/chat/SystemPromptViewer';
 import ErrorSnackbar from '../components/common/ErrorSnackbar';
 import { streamChat } from '../services/api';
 import { AVAILABLE_MODELS } from '../types/chat';
 import type {
   ChatApiMessage,
+  MessageFeedback,
+  MessageMetrics,
   ProjectResponse,
+  TokenUsage,
   UIMessage,
 } from '../types/chat';
 import { parseProjectResponse } from '../utils/parseProjectPlan';
@@ -219,6 +236,8 @@ function ChatPage() {
   // Persistence is skipped while a response is streaming so the incomplete
   // assistant placeholder is never written to storage. The final write
   // happens when the stream finishes and isStreaming flips back to false.
+  // Stage 9 metrics and feedback are part of UIMessage and therefore
+  // persisted together with the rest of the message.
   useEffect(() => {
     if (!isStreaming) {
       saveHistory(messages);
@@ -267,6 +286,18 @@ function ChatPage() {
 
   const systemPrompt = promptSettings.prompt;
 
+  // Stage 9: applies a rating to an assistant message. Passing
+  // undefined clears the current rating (used when the user clicks the
+  // active rating button a second time).
+  const handleMessageFeedback = useCallback(
+    (id: string, feedback: MessageFeedback | undefined): void => {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === id ? { ...m, feedback } : m)),
+      );
+    },
+    [],
+  );
+
   const handleSend = useCallback(
     async (text: string): Promise<void> => {
       const userMessage: UIMessage = {
@@ -281,7 +312,8 @@ function ChatPage() {
         // placeholders, and fire two parallel streams. Each stream is
         // independent (its own fetch / reader / AbortSignal handling in
         // services/api.ts), so the existing single-mode machinery is
-        // reused as-is.
+        // reused as-is. Stage 9 metrics are tracked independently per
+        // stream.
         const pairId = generateId();
         const modelA = compareModelA;
         const modelB = compareModelB;
@@ -331,6 +363,16 @@ function ChatPage() {
           conversation: ChatApiMessage[],
           targetId: string,
         ): Promise<void> => {
+          // Stage 9: latency is measured from the moment the request
+          // is fired to the moment the stream terminates. Usage comes
+          // from the backend's final SSE chunk. The holder object
+          // avoids TypeScript's control-flow narrowing across the
+          // callback boundary.
+          const startTime = performance.now();
+          const usageHolder: { usage: TokenUsage | undefined } = {
+            usage: undefined,
+          };
+
           try {
             await streamChat({
               messages: conversation,
@@ -344,6 +386,9 @@ function ChatPage() {
                   ),
                 );
               },
+              onUsage: (usage) => {
+                usageHolder.usage = usage;
+              },
               onError: (message) => {
                 setErrorMessage(message);
               },
@@ -353,9 +398,21 @@ function ChatPage() {
               err instanceof Error ? err.message : 'Unexpected error';
             setErrorMessage(message);
           } finally {
+            const latencyMs = Math.round(performance.now() - startTime);
+            const usage = usageHolder.usage;
+            const metrics: MessageMetrics | undefined = usage
+              ? {
+                  latencyMs,
+                  promptTokens: usage.promptTokens,
+                  completionTokens: usage.completionTokens,
+                  totalTokens: usage.totalTokens,
+                }
+              : undefined;
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === targetId ? { ...m, isStreaming: false } : m,
+                m.id === targetId
+                  ? { ...m, isStreaming: false, metrics }
+                  : m,
               ),
             );
           }
@@ -392,6 +449,14 @@ function ChatPage() {
       setMessages((prev) => [...prev, userMessage, assistantPlaceholder]);
       setIsStreaming(true);
 
+      // Stage 9: latency and usage capture, same pattern as compare
+      // mode. Latency is measured client-side; usage comes from the
+      // backend's final SSE chunk.
+      const startTime = performance.now();
+      const usageHolder: { usage: TokenUsage | undefined } = {
+        usage: undefined,
+      };
+
       try {
         await streamChat({
           messages: conversationForApi,
@@ -405,6 +470,9 @@ function ChatPage() {
               ),
             );
           },
+          onUsage: (usage) => {
+            usageHolder.usage = usage;
+          },
           onError: (message) => {
             setErrorMessage(message);
           },
@@ -414,9 +482,21 @@ function ChatPage() {
           err instanceof Error ? err.message : 'Unexpected error';
         setErrorMessage(message);
       } finally {
+        const latencyMs = Math.round(performance.now() - startTime);
+        const usage = usageHolder.usage;
+        const metrics: MessageMetrics | undefined = usage
+          ? {
+              latencyMs,
+              promptTokens: usage.promptTokens,
+              completionTokens: usage.completionTokens,
+              totalTokens: usage.totalTokens,
+            }
+          : undefined;
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === assistantId ? { ...m, isStreaming: false } : m,
+            m.id === assistantId
+              ? { ...m, isStreaming: false, metrics }
+              : m,
           ),
         );
         setIsStreaming(false);
@@ -534,6 +614,45 @@ function ChatPage() {
     },
     [],
   );
+
+  // Stage 9: aggregate session stats for the SessionDashboard. Returns
+  // null when no message has finished with metrics yet, so the
+  // dashboard is hidden until the first completed response arrives.
+  const sessionStats = useMemo<SessionStats | null>(() => {
+    const withMetrics = messages.filter(
+      (m) => m.role === 'assistant' && !m.isStreaming && m.metrics,
+    );
+    if (withMetrics.length === 0) {
+      return null;
+    }
+
+    let totalLatency = 0;
+    let totalTokens = 0;
+    let savedCount = 0;
+    let dismissedCount = 0;
+
+    for (const m of withMetrics) {
+      const metrics = m.metrics;
+      if (!metrics) {
+        continue;
+      }
+      totalLatency += metrics.latencyMs;
+      totalTokens += metrics.totalTokens;
+      if (m.feedback === 'saved') {
+        savedCount += 1;
+      } else if (m.feedback === 'dismissed') {
+        dismissedCount += 1;
+      }
+    }
+
+    return {
+      avgLatencyMs: Math.round(totalLatency / withMetrics.length),
+      totalTokens,
+      savedCount,
+      dismissedCount,
+      ratedCount: savedCount + dismissedCount,
+    };
+  }, [messages]);
 
   const canClearHistory = messages.length > 0 && !isStreaming;
 
@@ -706,6 +825,8 @@ function ChatPage() {
         Your data is stored only in this browser tab.
       </Alert>
 
+      {sessionStats ? <SessionDashboard stats={sessionStats} /> : null}
+
       <Paper
         ref={scrollContainerRef}
         elevation={0}
@@ -762,6 +883,7 @@ function ChatPage() {
                   isSearching={isSearching}
                   expandedIds={expandedIds}
                   onToggleCard={handleToggleCard}
+                  onFeedback={handleMessageFeedback}
                 />
               );
             }
@@ -779,6 +901,7 @@ function ChatPage() {
                 isSearching={isSearching}
                 expandedIds={expandedIds}
                 onToggleCard={handleToggleCard}
+                onFeedback={handleMessageFeedback}
               />
             );
           })
