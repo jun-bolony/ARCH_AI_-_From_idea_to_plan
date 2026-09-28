@@ -59,6 +59,14 @@
 //   - Metrics and feedback are persisted to sessionStorage together
 //     with the rest of the message.
 //
+// Stage 10 (Export to working artifacts):
+//   - An ExportMenu icon button in the header offers six exports:
+//     session as Markdown, session as JSON, and last plan as README.md,
+//     schema.sql, openapi.yaml, and a Mermaid architecture diagram.
+//   - All formatting logic lives in utils/exportFormats.ts (pure) and
+//     the file-writing logic lives in utils/fileExport.ts (File System
+//     Access API with a Blob-download fallback).
+//
 // File-size refactor (post-Stage 8):
 //   - Pure helpers (id generation, history normalization, conversation
 //     building, row grouping, pair-diff label, model label lookup,
@@ -153,6 +161,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import ChatInput from '../components/chat/ChatInput';
+import ExportMenu from '../components/chat/ExportMenu';
 import {
   ComparePairRow,
   SingleMessageRow,
@@ -789,6 +798,8 @@ function ChatPage() {
               </Select>
             </FormControl>
           )}
+
+          <ExportMenu messages={messages} disabled={isStreaming} />
 
           <Tooltip title="System prompt">
             <span>
