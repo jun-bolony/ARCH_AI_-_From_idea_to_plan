@@ -67,6 +67,12 @@
 //     the file-writing logic lives in utils/fileExport.ts (File System
 //     Access API with a Blob-download fallback).
 //
+// Stage 11 (UX infrastructure, layout integration):
+//   - The app shell (App.tsx) now renders a GlobalNavBar above the
+//     routed content, so this page's Container switches from
+//     height: '100vh' to height: '100%'. All other behavior on this
+//     page is unchanged.
+//
 // File-size refactor (post-Stage 8):
 //   - Pure helpers (id generation, history normalization, conversation
 //     building, row grouping, pair-diff label, model label lookup,
@@ -669,7 +675,10 @@ function ChatPage() {
     <Container
       maxWidth="md"
       sx={{
-        height: '100vh',
+        // Stage 11: the app shell now renders a GlobalNavBar above this
+        // page, so this Container fills the remaining vertical space
+        // instead of the whole viewport.
+        height: '100%',
         display: 'flex',
         flexDirection: 'column',
         py: 2,
