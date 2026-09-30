@@ -20,6 +20,18 @@
 //       below its content size when the inner Paper scrolls).
 //   ChatPage's Container therefore uses height: '100%' instead of
 //   height: '100vh' - otherwise it would overflow past the nav bar.
+//
+// Stage 13 (Final polish and adaptivity):
+//   - ChatPage is now loaded via React.lazy and rendered inside a
+//     Suspense boundary whose fallback is the shared LoadingSpinner
+//     (fullScreen variant). This keeps the initial bundle light,
+//     satisfies the roadmap item "React.lazy + Suspense for ChatPage",
+//     and gives the app a single, consistent loading surface for any
+//     future lazy-loaded route.
+//   - No behavioral changes: the router still maps "/" to ChatPage and
+//     "*" redirects to "/". The health gate, layout frame, providers,
+//     and error boundary are untouched.
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import {
   Box,
@@ -28,12 +40,18 @@ import {
   ThemeProvider,
   createTheme,
 } from '@mui/material';
-import ChatPage from './pages/ChatPage';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import GlobalNavBar from './components/common/GlobalNavBar';
+import LoadingSpinner from './components/common/LoadingSpinner';
 import WakeUpScreen from './components/common/WakeUpScreen';
 import { useBackendHealth } from './hooks/useBackendHealth';
 import { globalScrollbarStyles } from './styles/scrollbar';
+
+// Stage 13: lazy-loaded page component. ChatPage is the only routed
+// page today, but keeping it behind React.lazy means the chat bundle
+// is not part of the shell's critical path and any future secondary
+// page can be added next to it without re-architecting App.
+const ChatPage = lazy(() => import('./pages/ChatPage'));
 
 const theme = createTheme({
   palette: {
@@ -83,10 +101,14 @@ function AppShell() {
         }}
       >
         {isBackendReady ? (
-          <Routes>
-            <Route path="/" element={<ChatPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <Suspense
+            fallback={<LoadingSpinner fullScreen label="Loading chat..." />}
+          >
+            <Routes>
+              <Route path="/" element={<ChatPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         ) : (
           <WakeUpScreen elapsedSeconds={elapsedSeconds} />
         )}

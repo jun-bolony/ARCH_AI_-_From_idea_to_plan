@@ -8,7 +8,13 @@
 // overflow on its children: the single vertical scrollbar of the
 // session lives on the feed (Paper) in ChatPage, and each response is
 // allowed to grow to its natural height.
+//
+// Stage 13 (Final polish and adaptivity):
+//   - Wrapped in React.memo. The md+ / xs breakpoint behavior is
+//     unchanged; memoization simply skips re-renders when neither the
+//     left nor the right subtree reference has changed.
 
+import { memo } from 'react';
 import { Box } from '@mui/material';
 import type { ReactNode } from 'react';
 
@@ -17,7 +23,7 @@ interface SplitViewProps {
   right: ReactNode;
 }
 
-function SplitView({ left, right }: SplitViewProps) {
+const SplitView = memo(function SplitView({ left, right }: SplitViewProps) {
   return (
     <Box
       sx={{
@@ -31,6 +37,6 @@ function SplitView({ left, right }: SplitViewProps) {
       <Box sx={{ minWidth: 0 }}>{right}</Box>
     </Box>
   );
-}
+});
 
 export default SplitView;

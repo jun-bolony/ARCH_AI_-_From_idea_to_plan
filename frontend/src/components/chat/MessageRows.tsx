@@ -19,7 +19,17 @@
 // the response content when the message has finished streaming and has
 // metrics attached. The feedback handler is threaded through from
 // ChatPage via the onFeedback prop.
+//
+// Stage 13 (Final polish and adaptivity):
+//   - All three exported components are wrapped in React.memo. The
+//     ChatPage orchestrator recreates these rows only when the messages
+//     array actually changes (renderedMessages is memoized on
+//     [messages]), so memoization here reliably skips re-renders
+//     triggered by unrelated state changes (search query, expand /
+//     collapse toggles, feedback updates on a different message,
+//     snackbar visibility, etc.).
 
+import { memo } from 'react';
 import { Alert, Box, Chip } from '@mui/material';
 import type { ReactNode } from 'react';
 import ChatMessage from './ChatMessage';
@@ -45,7 +55,7 @@ interface MessageSideContentProps {
 //   - else     -> ChatMessage with the raw message content
 // When the message is a finished assistant response with metrics, a
 // compact MessageMetricsBar is rendered below the content.
-export function MessageSideContent({
+export const MessageSideContent = memo(function MessageSideContent({
   side,
   isSearching,
   expandedIds,
@@ -88,7 +98,7 @@ export function MessageSideContent({
       ) : null}
     </>
   );
-}
+});
 
 interface SingleMessageRowProps {
   side: RenderedMessage;
@@ -100,7 +110,7 @@ interface SingleMessageRowProps {
 
 // Renders a row that contains exactly one message (a user message, or a
 // single-model assistant response).
-export function SingleMessageRow({
+export const SingleMessageRow = memo(function SingleMessageRow({
   side,
   isSearching,
   expandedIds,
@@ -118,7 +128,7 @@ export function SingleMessageRow({
       />
     </Box>
   );
-}
+});
 
 interface ComparePairRowProps {
   left: RenderedMessage;
@@ -132,7 +142,7 @@ interface ComparePairRowProps {
 
 // Renders one compare pair: an optional "Differs: ..." alert, followed
 // by a SplitView with a model chip + side content in each column.
-export function ComparePairRow({
+export const ComparePairRow = memo(function ComparePairRow({
   left,
   right,
   diffLabel,
@@ -190,4 +200,4 @@ export function ComparePairRow({
       />
     </Box>
   );
-}
+});
