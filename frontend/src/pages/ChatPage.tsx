@@ -98,9 +98,10 @@
 // Parse cache:
 //   - parseProjectResponse is invoked at most once per (message id,
 //     message content) pair. The cache is pruned whenever a message is
-//     removed (for example, on Clear history). This guarantees that a
-//     card that was successfully parsed stays rendered even as new
-//     messages stream in and the messages array is recreated.
+//     removed (for example, on Clear history or on individual delete).
+//     This guarantees that a card that was successfully parsed stays
+//     rendered even as new messages stream in and the messages array is
+//     recreated.
 //
 // Single-scroll feed:
 //   - The message feed (Paper) is the only vertical scroll container in
@@ -115,6 +116,22 @@
 //     column flex container, and flex-shrink compresses the expanded
 //     card back into the viewport instead of letting it overflow the
 //     feed.
+//
+// Post-Stage 13 additions:
+//   - Single-mode assistant placeholders now carry a modelId so the
+//     model chip above each response (rendered by MessageSideContent)
+//     works uniformly in both single and compare modes.
+//   - An AbortController is created for every send (single or compare)
+//     and its signal is forwarded to streamChat. The Stop button in the
+//     header calls abort() on that controller, which cancels the
+//     upstream fetch (services/api.ts already handles AbortError by
+//     returning silently) and lets the existing finally blocks mark the
+//     placeholder as finished. If the aborted stream produced no
+//     content, the empty placeholder is removed from the feed.
+//   - Each message now has a small delete button (rendered by
+//     MessageSideContent). handleDeleteMessage removes the message from
+//     state and drops its id from expandedIds. The parse cache is
+//     pruned automatically by the renderedMessages useMemo.
 //
 // MUI v9 notes:
 //   - TextField no longer accepts the legacy "inputProps" / "InputProps"
@@ -163,6 +180,7 @@ import type { SelectChangeEvent } from '@mui/material';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import SearchIcon from '@mui/icons-material/Search';
+import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
 import TuneIcon from '@mui/icons-material/Tune';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
@@ -230,6 +248,16 @@ function ChatPage() {
     DEFAULT_COMPARE_MODEL_B,
   );
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // Holds the AbortController for the currently running stream (single
+  // mode: one controller; compare mode: one shared controller that
+  // aborts both parallel fetches). Cleared in the finally block of
+  // handleSend so that a stale controller is never invoked by the Stop
+  // button. The ref is intentionally not part of React state: the
+  // controller is an implementation detail that must not trigger a
+  // re-render, and the Stop button's visibility is already driven by
+  // isStreaming.
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Per-message parse cache. Keyed by message id; the stored entry is
   // invalidated whenever the message content changes (which only happens
@@ -313,6 +341,34 @@ function ChatPage() {
     [],
   );
 
+  // Post-Stage 13: aborts the currently running stream (if any). The
+  // upstream fetch is cancelled by the AbortSignal that was already
+  // forwarded to streamChat; services/api.ts treats the resulting
+  // AbortError as a silent early return, so the existing finally blocks
+  // in handleSend settle the placeholder and flip isStreaming back to
+  // false. Clicking Stop when nothing is streaming is a safe no-op.
+  const handleStop = useCallback((): void => {
+    abortControllerRef.current?.abort();
+  }, []);
+
+  // Post-Stage 13: removes a single message from the feed. The parse
+  // cache entry for this id is pruned automatically by the
+  // renderedMessages useMemo on the next render, and the id is dropped
+  // from expandedIds so a stale entry cannot linger. If the deleted
+  // message was part of a compare pair, groupIntoRows will simply
+  // render the remaining side as a single-side row on the next pass.
+  const handleDeleteMessage = useCallback((id: string): void => {
+    setMessages((prev) => prev.filter((m) => m.id !== id));
+    setExpandedIds((prev) => {
+      if (!prev.has(id)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
   const handleSend = useCallback(
     async (text: string): Promise<void> => {
       const userMessage: UIMessage = {
@@ -373,6 +429,11 @@ function ChatPage() {
         ]);
         setIsStreaming(true);
 
+        // One shared AbortController for both parallel fetches: the
+        // Stop button cancels the whole pair at once.
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
         const runStream = async (
           model: string,
           conversation: ChatApiMessage[],
@@ -392,6 +453,7 @@ function ChatPage() {
             await streamChat({
               messages: conversation,
               model,
+              signal: controller.signal,
               onChunk: (chunk) => {
                 setMessages((prev) =>
                   prev.map((m) =>
@@ -423,13 +485,20 @@ function ChatPage() {
                   totalTokens: usage.totalTokens,
                 }
               : undefined;
-            setMessages((prev) =>
-              prev.map((m) =>
+            // Mark the placeholder as finished, then drop it if the
+            // aborted stream never produced any content (so a Stop
+            // press before the first token does not leave an empty
+            // bubble behind).
+            setMessages((prev) => {
+              const updated = prev.map((m) =>
                 m.id === targetId
                   ? { ...m, isStreaming: false, metrics }
                   : m,
-              ),
-            );
+              );
+              return updated.filter(
+                (m) => !(m.id === targetId && m.content.length === 0),
+              );
+            });
           }
         };
 
@@ -439,12 +508,13 @@ function ChatPage() {
             runStream(modelB, conversationB, placeholderB.id),
           ]);
         } finally {
+          abortControllerRef.current = null;
           setIsStreaming(false);
         }
         return;
       }
 
-      // Single mode (unchanged behavior).
+      // Single mode.
       const assistantId = generateId();
       const assistantPlaceholder: UIMessage = {
         id: assistantId,
@@ -452,6 +522,10 @@ function ChatPage() {
         content: '',
         isStreaming: true,
         timestamp: Date.now(),
+        // Post-Stage 13: single-mode responses now also carry a
+        // modelId so MessageSideContent can render the same model chip
+        // that compare-mode responses have always shown.
+        modelId: selectedModel,
       };
 
       const conversationForApi = buildConversation(
@@ -463,6 +537,11 @@ function ChatPage() {
 
       setMessages((prev) => [...prev, userMessage, assistantPlaceholder]);
       setIsStreaming(true);
+
+      // Post-Stage 13: one controller per single-mode send. The Stop
+      // button aborts it.
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       // Stage 9: latency and usage capture, same pattern as compare
       // mode. Latency is measured client-side; usage comes from the
@@ -476,6 +555,7 @@ function ChatPage() {
         await streamChat({
           messages: conversationForApi,
           model: selectedModel,
+          signal: controller.signal,
           onChunk: (chunk) => {
             setMessages((prev) =>
               prev.map((m) =>
@@ -507,13 +587,19 @@ function ChatPage() {
               totalTokens: usage.totalTokens,
             }
           : undefined;
-        setMessages((prev) =>
-          prev.map((m) =>
+        // Mark the placeholder as finished and drop it if the aborted
+        // stream never produced any content.
+        setMessages((prev) => {
+          const updated = prev.map((m) =>
             m.id === assistantId
               ? { ...m, isStreaming: false, metrics }
               : m,
-          ),
-        );
+          );
+          return updated.filter(
+            (m) => !(m.id === assistantId && m.content.length === 0),
+          );
+        });
+        abortControllerRef.current = null;
         setIsStreaming(false);
       }
     },
@@ -808,6 +894,19 @@ function ChatPage() {
             </FormControl>
           )}
 
+          {isStreaming ? (
+            <Button
+              size="small"
+              variant="contained"
+              color="error"
+              startIcon={<StopCircleOutlinedIcon />}
+              onClick={handleStop}
+              aria-label="Stop generating response"
+            >
+              Stop
+            </Button>
+          ) : null}
+
           <ExportMenu messages={messages} disabled={isStreaming} />
 
           <Tooltip title="System prompt">
@@ -904,6 +1003,7 @@ function ChatPage() {
                   expandedIds={expandedIds}
                   onToggleCard={handleToggleCard}
                   onFeedback={handleMessageFeedback}
+                  onDelete={handleDeleteMessage}
                 />
               );
             }
@@ -922,6 +1022,7 @@ function ChatPage() {
                 expandedIds={expandedIds}
                 onToggleCard={handleToggleCard}
                 onFeedback={handleMessageFeedback}
+                onDelete={handleDeleteMessage}
               />
             );
           })
