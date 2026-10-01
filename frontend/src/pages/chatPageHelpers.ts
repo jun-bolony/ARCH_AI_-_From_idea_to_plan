@@ -8,6 +8,12 @@
 // The behavior is byte-for-byte identical to what previously lived
 // inside ChatPage.tsx; this module was created only to keep the page
 // component focused on state, effects and layout.
+//
+// Note: the legacy computePairDiffLabel helper (and its underlying
+// computePlanDiff import from utils/compareResponses.ts) has been
+// removed. The top-level "Differs: ..." indicator it produced always
+// reported the same sections and added no actionable information on top
+// of the inline highlighting already provided by DiffPlanCard.
 
 import { AVAILABLE_MODELS } from '../types/chat';
 import type {
@@ -15,7 +21,6 @@ import type {
   ProjectResponse,
   UIMessage,
 } from '../types/chat';
-import { computePlanDiff } from '../utils/compareResponses';
 import { parseProjectResponse } from '../utils/parseProjectPlan';
 
 // A parsed message entry. In single mode each entry becomes its own row
@@ -236,45 +241,4 @@ export function groupIntoRows(entries: RenderedMessage[]): RenderRow[] {
   }
 
   return rows;
-}
-
-// Computes a short human-readable description of which top-level blocks
-// diverge between two parsed responses. Returns null when the responses
-// are identical (or when at least one side has not been parsed yet,
-// which happens while either stream is still in flight).
-export function computePairDiffLabel(
-  left: RenderedMessage,
-  right: RenderedMessage,
-): string | null {
-  if (!left.parsed || !right.parsed) {
-    return null;
-  }
-
-  if (left.parsed.kind !== right.parsed.kind) {
-    return 'response format';
-  }
-
-  if (left.parsed.kind === 'answer' && right.parsed.kind === 'answer') {
-    return left.parsed.text === right.parsed.text ? null : 'text';
-  }
-
-  if (left.parsed.kind === 'plan' && right.parsed.kind === 'plan') {
-    const diff = computePlanDiff(left.parsed, right.parsed);
-    const blocks: string[] = [];
-    if (diff.summary) {
-      blocks.push('Summary');
-    }
-    if (diff.stack) {
-      blocks.push('Tech Stack');
-    }
-    if (diff.sections) {
-      blocks.push('Sections');
-    }
-    if (diff.risks) {
-      blocks.push('Risks');
-    }
-    return blocks.length > 0 ? blocks.join(', ') : null;
-  }
-
-  return null;
 }

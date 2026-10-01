@@ -1,11 +1,15 @@
 // frontend/src/components/chat/SessionDashboard.tsx
 //
 // Stage 9: a compact session-level metrics bar. Shows the average
-// response latency, the total token consumption, and the number of
-// saved responses (with the saved / rated percentage).
+// response latency and the total token consumption.
 //
 // The component is purely presentational: ChatPage computes the stats
 // with useMemo over the current messages array and passes them in.
+//
+// Post-Stage 13 removal: the Saved / Dismissed / Rated counters have
+// been removed along with the Save / Dismiss rating buttons on
+// MessageMetricsBar. The feedback loop is no longer part of the UI, so
+// SessionStats now carries only the latency and token aggregates.
 
 import { Box, Typography } from '@mui/material';
 import { formatLatency } from '../../pages/chatPageHelpers';
@@ -13,9 +17,6 @@ import { formatLatency } from '../../pages/chatPageHelpers';
 export interface SessionStats {
   avgLatencyMs: number;
   totalTokens: number;
-  savedCount: number;
-  dismissedCount: number;
-  ratedCount: number;
 }
 
 interface SessionDashboardProps {
@@ -23,11 +24,6 @@ interface SessionDashboardProps {
 }
 
 export default function SessionDashboard({ stats }: SessionDashboardProps) {
-  const savedPct =
-    stats.ratedCount > 0
-      ? Math.round((stats.savedCount / stats.ratedCount) * 100)
-      : null;
-
   return (
     <Box
       sx={{
@@ -55,18 +51,6 @@ export default function SessionDashboard({ stats }: SessionDashboardProps) {
 
       <Typography variant="caption">
         Total tokens: <strong>{stats.totalTokens.toLocaleString()}</strong>
-      </Typography>
-
-      <Typography variant="caption">
-        Saved: <strong>{stats.savedCount}</strong>
-        {savedPct !== null ? (
-          <Box
-            component="span"
-            sx={{ ml: 0.5, color: 'text.secondary' }}
-          >
-            ({savedPct}%)
-          </Box>
-        ) : null}
       </Typography>
     </Box>
   );

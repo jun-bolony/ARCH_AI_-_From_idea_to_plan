@@ -1,24 +1,38 @@
 // Export menu for the chat session (Stage 10: export to working
-// artifacts).
+// artifacts; extended with a selection-mode variant).
 //
-// Renders an icon button in the chat header; clicking it opens a Menu
-// with six export options. Each option produces a working artifact
-// either from the current chat history or from the last parsed plan:
+// Renders the export dropdown. Two rendering variants are supported:
 //
-//   - Session as Markdown  : full transcript, plans rendered as Markdown
+//   - variant="icon"   (default): a compact IconButton with the download
+//                      icon. Used as the per-message export trigger in
+//                      the normal (non-selection) chat mode.
+//   - variant="button": a full Button labelled "Export" with the same
+//                      download icon. Used as the transformed Send
+//                      button inside selection mode.
+//
+// Six export options are offered. Each option produces a working
+// artifact either from the messages array passed in (which ChatPage
+// filters down to the current selection when the caller is in selection
+// mode) or from the last parsed plan inside that array:
+//
+//   - Session as Markdown  : transcript, plans rendered as Markdown
 //   - Session as JSON      : raw UIMessage[] (round-trippable)
 //   - Last plan as README.md
 //   - Last plan as schema.sql
 //   - Last plan as openapi.yaml
 //   - Last plan as Mermaid diagram (architecture.mmd)
 //
-// The menu is disabled while a response is streaming, so partial
-// content is never exported. Plan-specific options are disabled when no
-// successfully parsed plan exists in the session.
+// The menu trigger is disabled while a response is streaming or when the
+// messages array is empty. Plan-specific options are disabled when no
+// successfully parsed plan exists inside the provided messages array.
+//
+// After a successful export the optional onAfterExport callback is
+// invoked, which ChatPage uses to leave selection mode.
 
 import { useState } from 'react';
 import type { MouseEvent } from 'react';
 import {
+  Button,
   IconButton,
   ListItemIcon,
   ListItemText,
@@ -48,13 +62,20 @@ import type { UIMessage } from '../../types/chat';
 interface ExportMenuProps {
   messages: UIMessage[];
   disabled?: boolean;
+  onAfterExport?: () => void;
+  variant?: 'icon' | 'button';
 }
 
-export default function ExportMenu({ messages, disabled }: ExportMenuProps) {
+export default function ExportMenu({
+  messages,
+  disabled,
+  onAfterExport,
+  variant = 'icon',
+}: ExportMenuProps) {
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const open = Boolean(anchorEl);
 
-  const handleOpen = (event: MouseEvent<HTMLButtonElement>): void => {
+  const handleOpen = (event: MouseEvent<HTMLElement>): void => {
     setAnchorEl(event.currentTarget);
   };
 
@@ -66,9 +87,10 @@ export default function ExportMenu({ messages, disabled }: ExportMenuProps) {
   const lastPlan = findLastPlan(messages);
   const hasPlan = lastPlan !== null;
 
-  // Closes the menu, then hands the content over to saveTextFile. Errors
-  // are logged but never surfaced through the chat's ErrorSnackbar,
-  // because a failed export is not a chat failure.
+  // Closes the menu, hands the content over to saveTextFile, then
+  // notifies the caller (used by ChatPage to leave selection mode).
+  // Errors are logged but never surfaced through the chat's
+  // ErrorSnackbar, because a failed export is not a chat failure.
   const triggerExport = (
     filename: string,
     content: string,
@@ -79,6 +101,7 @@ export default function ExportMenu({ messages, disabled }: ExportMenuProps) {
       // eslint-disable-next-line no-console
       console.error('[Export Error]', err);
     });
+    onAfterExport?.();
   };
 
   const exportSessionMarkdown = (): void => {
@@ -125,27 +148,41 @@ export default function ExportMenu({ messages, disabled }: ExportMenuProps) {
     triggerExport('architecture.mmd', planToMermaid(lastPlan), 'text/plain');
   };
 
+  const triggerDisabled = disabled || !hasMessages;
+
   return (
     <>
-      <Tooltip title="Export">
-        <span>
-          <IconButton
-            size="small"
-            onClick={handleOpen}
-            aria-label="Export session"
-            aria-haspopup="true"
-            aria-expanded={open ? 'true' : undefined}
-            disabled={disabled || !hasMessages}
-          >
-            <DownloadOutlinedIcon fontSize="small" />
-          </IconButton>
-        </span>
-      </Tooltip>
-      <Menu
-        anchorEl={anchorEl}
-        open={open}
-        onClose={handleClose}
-      >
+      {variant === 'button' ? (
+        <Button
+          variant="contained"
+          color="primary"
+          onClick={handleOpen}
+          startIcon={<DownloadOutlinedIcon />}
+          disabled={triggerDisabled}
+          aria-haspopup="true"
+          aria-expanded={open ? 'true' : undefined}
+          aria-label="Export selected messages"
+          sx={{ whiteSpace: 'nowrap' }}
+        >
+          Export
+        </Button>
+      ) : (
+        <Tooltip title="Export this message">
+          <span>
+            <IconButton
+              size="small"
+              onClick={handleOpen}
+              aria-label="Export this message"
+              aria-haspopup="true"
+              aria-expanded={open ? 'true' : undefined}
+              disabled={triggerDisabled}
+            >
+              <DownloadOutlinedIcon fontSize="small" />
+            </IconButton>
+          </span>
+        </Tooltip>
+      )}
+      <Menu anchorEl={anchorEl} open={open} onClose={handleClose}>
         <MenuItem onClick={exportSessionMarkdown}>
           <ListItemIcon>
             <DescriptionOutlinedIcon fontSize="small" />

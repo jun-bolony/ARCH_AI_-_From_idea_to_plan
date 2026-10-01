@@ -1,42 +1,29 @@
 // frontend/src/components/chat/MessageMetricsBar.tsx
 //
 // Stage 9: a compact metrics strip rendered below each finished
-// assistant response. Shows the measured latency, the total token
-// count (with a tooltip containing the prompt / completion breakdown),
-// and two rating controls (Save / Dismiss).
+// assistant response. Shows the measured latency and the total token
+// count (with a tooltip containing the prompt / completion breakdown).
 //
 // The component is purely presentational: it owns no application state.
-// The current rating and the update handler are passed in from
-// ChatPage through MessageSideContent.
+//
+// Post-Stage 13 removal: the Save / Dismiss rating buttons have been
+// removed from the product, along with the entire feedback prop chain.
+// The MessageFeedback type and the optional UIMessage.feedback field
+// remain in the type system only for backward compatibility with
+// persisted sessionStorage entries; they are no longer produced or
+// consumed anywhere in the UI.
 
-import { Box, IconButton, Tooltip, Typography } from '@mui/material';
-import CheckOutlinedIcon from '@mui/icons-material/CheckOutlined';
-import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined';
-import type { MessageFeedback, MessageMetrics } from '../../types/chat';
+import { Box, Tooltip, Typography } from '@mui/material';
+import type { MessageMetrics } from '../../types/chat';
 import { formatLatency } from '../../pages/chatPageHelpers';
 
 interface MessageMetricsBarProps {
   metrics: MessageMetrics;
-  feedback?: MessageFeedback;
-  // Called with 'saved' / 'dismissed' when the user selects a rating,
-  // or with undefined when the currently active rating is cleared by
-  // clicking its button a second time.
-  onFeedback: (feedback: MessageFeedback | undefined) => void;
 }
 
 export default function MessageMetricsBar({
   metrics,
-  feedback,
-  onFeedback,
 }: MessageMetricsBarProps) {
-  const handleSave = (): void => {
-    onFeedback(feedback === 'saved' ? undefined : 'saved');
-  };
-
-  const handleDismiss = (): void => {
-    onFeedback(feedback === 'dismissed' ? undefined : 'dismissed');
-  };
-
   return (
     <Box
       sx={{
@@ -63,29 +50,6 @@ export default function MessageMetricsBar({
           {metrics.totalTokens.toLocaleString()} tokens
         </Typography>
       </Tooltip>
-
-      <Box sx={{ ml: 'auto', display: 'flex', gap: 0.25 }}>
-        <Tooltip title={feedback === 'saved' ? 'Saved' : 'Save'}>
-          <IconButton
-            size="small"
-            color={feedback === 'saved' ? 'success' : 'inherit'}
-            onClick={handleSave}
-            aria-label="Save this response"
-          >
-            <CheckOutlinedIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
-        <Tooltip title={feedback === 'dismissed' ? 'Dismissed' : 'Dismiss'}>
-          <IconButton
-            size="small"
-            color={feedback === 'dismissed' ? 'error' : 'inherit'}
-            onClick={handleDismiss}
-            aria-label="Dismiss this response"
-          >
-            <CloseOutlinedIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
-      </Box>
     </Box>
   );
 }

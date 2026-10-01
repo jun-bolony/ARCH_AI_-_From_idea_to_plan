@@ -37,101 +37,68 @@
 //     PARALLEL requests to the existing POST /api/chat endpoint (one per
 //     selected model). Both responses stream into two assistant
 //     placeholders that share a comparePairId.
-//   - Paired responses are rendered side by side using SplitView. On
-//     md+ screens they appear as two equal columns; on xs they stack.
-//   - A block-level diff (Summary / Tech Stack / Sections / Risks) is
-//     computed between the two parsed plans; when they differ, an
-//     informational Alert above the pair lists the diverging blocks.
+//   - Paired responses are rendered side by side using SplitView.
 //   - The backend is not modified: the compare mode is a pure frontend
-//     fan-out of two independent SSE streams. Each stream keeps its own
-//     reader and AbortSignal handling; the existing single-model code
-//     path is preserved byte-for-byte.
+//     fan-out of two independent SSE streams.
 //
 // Stage 9 (Metrics and quality assessment):
-//   - Each assistant response is timed on the client (from the moment
-//     streamChat() is invoked to the moment the [DONE] marker arrives).
-//   - Token usage is delivered by the backend as a final SSE chunk
-//     (see chatController.ts) and attached to the message.
-//   - MessageMetricsBar renders latency + tokens + Save / Dismiss
-//     controls below each finished response.
+//   - Each assistant response is timed on the client.
+//   - Token usage is delivered by the backend as a final SSE chunk and
+//     attached to the message.
+//   - MessageMetricsBar renders latency + tokens below each finished
+//     response. The Save / Dismiss rating buttons have been removed
+//     from the product: the feedback loop is no longer part of the UI.
+//     MessageFeedback and UIMessage.feedback remain in the type system
+//     only for backward compatibility with persisted data.
 //   - SessionDashboard renders aggregate stats above the feed:
-//     average latency, total tokens, saved / rated.
-//   - Metrics and feedback are persisted to sessionStorage together
-//     with the rest of the message.
+//     average latency and total tokens.
 //
 // Stage 10 (Export to working artifacts):
-//   - An ExportMenu icon button in the header offers six exports:
-//     session as Markdown, session as JSON, and last plan as README.md,
-//     schema.sql, openapi.yaml, and a Mermaid architecture diagram.
+//   - ExportMenu (in its new selection-mode variant) offers six
+//     exports: session as Markdown, session as JSON, and last plan as
+//     README.md, schema.sql, openapi.yaml, and a Mermaid diagram.
 //   - All formatting logic lives in utils/exportFormats.ts (pure) and
-//     the file-writing logic lives in utils/fileExport.ts (File System
-//     Access API with a Blob-download fallback).
+//     the file-writing logic lives in utils/fileExport.ts.
 //
 // Stage 11 (UX infrastructure, layout integration):
-//   - The app shell (App.tsx) now renders a GlobalNavBar above the
-//     routed content, so this page's Container switches from
-//     height: '100vh' to height: '100%'. All other behavior on this
-//     page is unchanged.
+//   - The app shell (App.tsx) renders a GlobalNavBar above the routed
+//     content; this page's Container uses height: '100%'.
 //
-// File-size refactor (post-Stage 8):
-//   - Pure helpers (id generation, history normalization, conversation
-//     building, row grouping, pair-diff label, model label lookup,
-//     latency formatting) now live in ./chatPageHelpers.ts.
-//   - Presentational row components (MessageSideContent,
-//     SingleMessageRow, ComparePairRow) now live in
-//     ../components/chat/MessageRows.tsx.
-//   - This file is the orchestrator: state, effects, handlers and the
-//     layout JSX. No behavior changed during the split.
+// Selection mode (per-message export):
+//   - Two entry points: the header Export button (pre-selects every
+//     message) and the small export trigger below each finished
+//     assistant response (pre-selects only that message).
+//   - While selection mode is active, ChatInput is replaced by a
+//     dedicated row containing a Back button (leaves the mode) and an
+//     Export button (the transformed Send button, which opens the
+//     ExportMenu dropdown).
+//   - Every message shows a circular checkbox on its left. Both user
+//     messages and assistant responses are selectable.
+//   - The ExportMenu dropdown receives only the currently selected
+//     messages; plan-specific options are enabled only when a plan is
+//     present among the selection.
+//   - After an export option is chosen, the app leaves selection mode
+//     automatically.
+//   - selectionMode / selectedMessageIds are ephemeral: they are NOT
+//     persisted to sessionStorage, and they are cleared on Clear
+//     history.
 //
 // History normalization:
 //   - When the conversation is sent to the API, assistant messages are
 //     normalized to a clean human-readable form: "answer" responses are
 //     reduced to their "text" field, "plan" responses are rendered as a
 //     compact Markdown summary. The raw JSON is never replayed to the
-//     model, because doing so caused the model to echo its own JSON with
-//     subtle schema deviations.
-//   - In compare mode, each model receives only its own prior assistant
-//     turns; user turns are shared. In single mode, one response from
-//     each historical pair is kept (the first one), so the context stays
-//     coherent when the user switches back from compare to single.
+//     model.
 //
 // Parse cache:
 //   - parseProjectResponse is invoked at most once per (message id,
 //     message content) pair. The cache is pruned whenever a message is
-//     removed (for example, on Clear history or on individual delete).
-//     This guarantees that a card that was successfully parsed stays
-//     rendered even as new messages stream in and the messages array is
-//     recreated.
+//     removed.
 //
 // Single-scroll feed:
 //   - The message feed (Paper) is the only vertical scroll container in
-//     the session. IdeaCard has no internal scrollbar; an expanded card
-//     grows to its natural height and pushes the surrounding messages
-//     (including Markdown ones) down the column.
-//   - Each rendered message is wrapped in a Box with "flexShrink: 0"
-//     (this wrapper now lives inside SingleMessageRow / ComparePairRow,
-//     in components/chat/MessageRows.tsx). Without this, MUI's Card
-//     (which sets "overflow: hidden" by default to clip to its rounded
-//     corners) has its automatic minimum height resolve to 0 inside the
-//     column flex container, and flex-shrink compresses the expanded
-//     card back into the viewport instead of letting it overflow the
-//     feed.
-//
-// Post-Stage 13 additions:
-//   - Single-mode assistant placeholders now carry a modelId so the
-//     model chip above each response (rendered by MessageSideContent)
-//     works uniformly in both single and compare modes.
-//   - An AbortController is created for every send (single or compare)
-//     and its signal is forwarded to streamChat. The Stop button in the
-//     header calls abort() on that controller, which cancels the
-//     upstream fetch (services/api.ts already handles AbortError by
-//     returning silently) and lets the existing finally blocks mark the
-//     placeholder as finished. If the aborted stream produced no
-//     content, the empty placeholder is removed from the feed.
-//   - Each message now has a small delete button (rendered by
-//     MessageSideContent). handleDeleteMessage removes the message from
-//     state and drops its id from expandedIds. The parse cache is
-//     pruned automatically by the renderedMessages useMemo.
+//     the session. Each rendered message is wrapped in a Box with
+//     "flexShrink: 0" (inside SingleMessageRow / ComparePairRow).
 //
 // MUI v9 notes:
 //   - TextField no longer accepts the legacy "inputProps" / "InputProps"
@@ -141,16 +108,11 @@
 //     through "sx", not as direct props.
 //   - Switch's onChange is typed as
 //     (event: ChangeEvent<HTMLInputElement>, checked: boolean) => void.
-//     Earlier code used MouseEvent for this handler, which is not
-//     assignable to MUI v9's SwitchProps (TS2322). The handler signature
-//     below uses the correct ChangeEvent type. Behavior is unchanged:
-//     the handler only forwards the boolean "checked" value.
 //
 // React 19 note:
 //   - The global "JSX" namespace was removed from @types/react 19. Use
 //     explicitly imported types (ReactNode, ReactElement) instead of
-//     "JSX.Element". In this file the child components accept/return
-//     ReactNode from their own signatures.
+//     "JSX.Element".
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import {
@@ -177,7 +139,9 @@ import {
   Typography,
 } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
@@ -198,7 +162,6 @@ import { streamChat } from '../services/api';
 import { AVAILABLE_MODELS } from '../types/chat';
 import type {
   ChatApiMessage,
-  MessageFeedback,
   MessageMetrics,
   ProjectResponse,
   TokenUsage,
@@ -219,7 +182,6 @@ import {
   DEFAULT_COMPARE_MODEL_A,
   DEFAULT_COMPARE_MODEL_B,
   buildConversation,
-  computePairDiffLabel,
   generateId,
   groupIntoRows,
 } from './chatPageHelpers';
@@ -247,23 +209,24 @@ function ChatPage() {
   const [compareModelB, setCompareModelB] = useState<string>(
     DEFAULT_COMPARE_MODEL_B,
   );
+  // Per-pair diff mode. Keys are comparePairId values. The set lives
+  // only in memory and is intentionally not persisted.
+  const [diffModePairs, setDiffModePairs] = useState<Set<string>>(new Set());
+  // Selection mode (per-message export). Both flags are ephemeral and
+  // are intentionally not persisted: selection mode is a transient
+  // inspection / export state, not a user preference.
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(
+    new Set(),
+  );
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Holds the AbortController for the currently running stream (single
-  // mode: one controller; compare mode: one shared controller that
-  // aborts both parallel fetches). Cleared in the finally block of
-  // handleSend so that a stale controller is never invoked by the Stop
-  // button. The ref is intentionally not part of React state: the
-  // controller is an implementation detail that must not trigger a
-  // re-render, and the Stop button's visibility is already driven by
-  // isStreaming.
+  // Holds the AbortController for the currently running stream. Cleared
+  // in the finally block of handleSend so that a stale controller is
+  // never invoked by the Stop button.
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Per-message parse cache. Keyed by message id; the stored entry is
-  // invalidated whenever the message content changes (which only happens
-  // for the streaming placeholder, and that path is excluded from the
-  // cache). This guarantees a successfully parsed card stays parsed across
-  // re-renders triggered by unrelated messages streaming in.
+  // Per-message parse cache.
   const parseCacheRef = useRef<
     Map<string, { content: string; parsed: ProjectResponse | null }>
   >(new Map());
@@ -276,11 +239,8 @@ function ChatPage() {
   }, [messages]);
 
   // Persist the chat history to sessionStorage on every settled change.
-  // Persistence is skipped while a response is streaming so the incomplete
-  // assistant placeholder is never written to storage. The final write
-  // happens when the stream finishes and isStreaming flips back to false.
-  // Stage 9 metrics and feedback are part of UIMessage and therefore
-  // persisted together with the rest of the message.
+  // Persistence is skipped while a response is streaming so the
+  // incomplete assistant placeholder is never written to storage.
   useEffect(() => {
     if (!isStreaming) {
       saveHistory(messages);
@@ -306,6 +266,11 @@ function ChatPage() {
     setMessages([]);
     setExpandedIds(new Set());
     setSearchQuery('');
+    // Diff mode and selection mode are ephemeral; clearing the chat
+    // history also discards them.
+    setDiffModePairs(new Set());
+    setSelectionMode(false);
+    setSelectedMessageIds(new Set());
     clearHistory();
     setIsClearDialogOpen(false);
   }, []);
@@ -329,34 +294,12 @@ function ChatPage() {
 
   const systemPrompt = promptSettings.prompt;
 
-  // Stage 9: applies a rating to an assistant message. Passing
-  // undefined clears the current rating (used when the user clicks the
-  // active rating button a second time).
-  const handleMessageFeedback = useCallback(
-    (id: string, feedback: MessageFeedback | undefined): void => {
-      setMessages((prev) =>
-        prev.map((m) => (m.id === id ? { ...m, feedback } : m)),
-      );
-    },
-    [],
-  );
-
-  // Post-Stage 13: aborts the currently running stream (if any). The
-  // upstream fetch is cancelled by the AbortSignal that was already
-  // forwarded to streamChat; services/api.ts treats the resulting
-  // AbortError as a silent early return, so the existing finally blocks
-  // in handleSend settle the placeholder and flip isStreaming back to
-  // false. Clicking Stop when nothing is streaming is a safe no-op.
+  // Aborts the currently running stream (if any).
   const handleStop = useCallback((): void => {
     abortControllerRef.current?.abort();
   }, []);
 
-  // Post-Stage 13: removes a single message from the feed. The parse
-  // cache entry for this id is pruned automatically by the
-  // renderedMessages useMemo on the next render, and the id is dropped
-  // from expandedIds so a stale entry cannot linger. If the deleted
-  // message was part of a compare pair, groupIntoRows will simply
-  // render the remaining side as a single-side row on the next pass.
+  // Removes a single message from the feed.
   const handleDeleteMessage = useCallback((id: string): void => {
     setMessages((prev) => prev.filter((m) => m.id !== id));
     setExpandedIds((prev) => {
@@ -369,6 +312,79 @@ function ChatPage() {
     });
   }, []);
 
+  // Per-pair diff mode toggle.
+  const handleToggleDiffMode = useCallback((pairId: string): void => {
+    if (!pairId) {
+      return;
+    }
+    setDiffModePairs((prev) => {
+      const next = new Set(prev);
+      if (next.has(pairId)) {
+        next.delete(pairId);
+      } else {
+        next.add(pairId);
+      }
+      return next;
+    });
+  }, []);
+
+  // --- Selection mode handlers ------------------------------------------
+
+  // Enters selection mode with the given ids pre-selected. Used by both
+  // entry points: the header Export button (all ids) and the per-message
+  // export trigger (a single id).
+  const handleEnterSelectionMode = useCallback(
+    (preSelectedIds: string[]): void => {
+      setSelectedMessageIds(new Set(preSelectedIds));
+      setSelectionMode(true);
+    },
+    [],
+  );
+
+  // Leaves selection mode and clears the selection.
+  const handleExitSelectionMode = useCallback((): void => {
+    setSelectionMode(false);
+    setSelectedMessageIds(new Set());
+  }, []);
+
+  // Toggles a single message in the current selection.
+  const handleToggleSelected = useCallback((id: string): void => {
+    setSelectedMessageIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
+  // Header Export trigger: enter selection mode with every message
+  // pre-selected.
+  const handleMainExportClick = useCallback((): void => {
+    handleEnterSelectionMode(messages.map((m) => m.id));
+  }, [messages, handleEnterSelectionMode]);
+
+  // Per-message Export trigger: enter selection mode with only the
+  // target message pre-selected.
+  const handleStartSelectionExport = useCallback(
+    (id: string): void => {
+      handleEnterSelectionMode([id]);
+    },
+    [handleEnterSelectionMode],
+  );
+
+  // The messages that are currently selected, in their original order.
+  // Passed straight into ExportMenu, which handles both the session
+  // exports and the "last plan" exports.
+  const selectedMessages = useMemo(
+    () => messages.filter((m) => selectedMessageIds.has(m.id)),
+    [messages, selectedMessageIds],
+  );
+
+  // --- End selection mode handlers --------------------------------------
+
   const handleSend = useCallback(
     async (text: string): Promise<void> => {
       const userMessage: UIMessage = {
@@ -379,12 +395,6 @@ function ChatPage() {
       };
 
       if (compareMode) {
-        // Compare mode: create a shared pair id, two assistant
-        // placeholders, and fire two parallel streams. Each stream is
-        // independent (its own fetch / reader / AbortSignal handling in
-        // services/api.ts), so the existing single-mode machinery is
-        // reused as-is. Stage 9 metrics are tracked independently per
-        // stream.
         const pairId = generateId();
         const modelA = compareModelA;
         const modelB = compareModelB;
@@ -429,8 +439,6 @@ function ChatPage() {
         ]);
         setIsStreaming(true);
 
-        // One shared AbortController for both parallel fetches: the
-        // Stop button cancels the whole pair at once.
         const controller = new AbortController();
         abortControllerRef.current = controller;
 
@@ -439,11 +447,6 @@ function ChatPage() {
           conversation: ChatApiMessage[],
           targetId: string,
         ): Promise<void> => {
-          // Stage 9: latency is measured from the moment the request
-          // is fired to the moment the stream terminates. Usage comes
-          // from the backend's final SSE chunk. The holder object
-          // avoids TypeScript's control-flow narrowing across the
-          // callback boundary.
           const startTime = performance.now();
           const usageHolder: { usage: TokenUsage | undefined } = {
             usage: undefined,
@@ -485,10 +488,6 @@ function ChatPage() {
                   totalTokens: usage.totalTokens,
                 }
               : undefined;
-            // Mark the placeholder as finished, then drop it if the
-            // aborted stream never produced any content (so a Stop
-            // press before the first token does not leave an empty
-            // bubble behind).
             setMessages((prev) => {
               const updated = prev.map((m) =>
                 m.id === targetId
@@ -522,9 +521,6 @@ function ChatPage() {
         content: '',
         isStreaming: true,
         timestamp: Date.now(),
-        // Post-Stage 13: single-mode responses now also carry a
-        // modelId so MessageSideContent can render the same model chip
-        // that compare-mode responses have always shown.
         modelId: selectedModel,
       };
 
@@ -538,14 +534,9 @@ function ChatPage() {
       setMessages((prev) => [...prev, userMessage, assistantPlaceholder]);
       setIsStreaming(true);
 
-      // Post-Stage 13: one controller per single-mode send. The Stop
-      // button aborts it.
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      // Stage 9: latency and usage capture, same pattern as compare
-      // mode. Latency is measured client-side; usage comes from the
-      // backend's final SSE chunk.
       const startTime = performance.now();
       const usageHolder: { usage: TokenUsage | undefined } = {
         usage: undefined,
@@ -587,8 +578,6 @@ function ChatPage() {
               totalTokens: usage.totalTokens,
             }
           : undefined;
-        // Mark the placeholder as finished and drop it if the aborted
-        // stream never produced any content.
         setMessages((prev) => {
           const updated = prev.map((m) =>
             m.id === assistantId
@@ -613,14 +602,9 @@ function ChatPage() {
     ],
   );
 
-  // Pre-parse each finished assistant message. The result is cached per
-  // (id, content) pair so that re-renders triggered by unrelated messages
-  // never re-run the parser on an already-parsed message. This is what
-  // keeps plan cards stable while the conversation grows.
   const renderedMessages = useMemo<RenderedMessage[]>(() => {
     const cache = parseCacheRef.current;
 
-    // Prune cache entries for messages that no longer exist.
     const liveIds = new Set(messages.map((m) => m.id));
     for (const id of Array.from(cache.keys())) {
       if (!liveIds.has(id)) {
@@ -644,16 +628,11 @@ function ChatPage() {
     });
   }, [messages]);
 
-  // Group flat rendered messages into visual rows so that compare pairs
-  // are rendered as a single unit (side by side) rather than as two
-  // independent stacked messages.
   const renderedRows = useMemo<RenderRow[]>(
     () => groupIntoRows(renderedMessages),
     [renderedMessages],
   );
 
-  // Ids of messages that render as collapsible plan cards. Includes both
-  // single-mode plans and per-side plans inside compare pairs.
   const planIds = useMemo(
     () =>
       renderedMessages
@@ -687,10 +666,6 @@ function ChatPage() {
     });
   }, [planIds]);
 
-  // Filter messages by search query. Searches the raw message content,
-  // which includes all text hidden inside collapsed plan cards. In
-  // compare mode, a row is kept if ANY of its sides match, so a matched
-  // pair remains displayed as a pair.
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const isSearching = trimmedQuery.length > 0;
 
@@ -705,10 +680,6 @@ function ChatPage() {
     );
   }, [renderedRows, trimmedQuery]);
 
-  // Switch's onChange receives a ChangeEvent<HTMLInputElement>, not a
-  // MouseEvent. Using the correct type keeps the handler assignable to
-  // MUI v9's SwitchProps without any casts. The handler only forwards
-  // the boolean "checked" value to state, so behavior is unchanged.
   const handleCompareModeChange = useCallback(
     (_event: ChangeEvent<HTMLInputElement>, checked: boolean): void => {
       setCompareMode(checked);
@@ -716,9 +687,9 @@ function ChatPage() {
     [],
   );
 
-  // Stage 9: aggregate session stats for the SessionDashboard. Returns
-  // null when no message has finished with metrics yet, so the
-  // dashboard is hidden until the first completed response arrives.
+  // Aggregate session stats for the SessionDashboard. The feedback
+  // counters (saved / dismissed / rated) have been removed together
+  // with the Save / Dismiss rating buttons.
   const sessionStats = useMemo<SessionStats | null>(() => {
     const withMetrics = messages.filter(
       (m) => m.role === 'assistant' && !m.isStreaming && m.metrics,
@@ -729,8 +700,6 @@ function ChatPage() {
 
     let totalLatency = 0;
     let totalTokens = 0;
-    let savedCount = 0;
-    let dismissedCount = 0;
 
     for (const m of withMetrics) {
       const metrics = m.metrics;
@@ -739,19 +708,11 @@ function ChatPage() {
       }
       totalLatency += metrics.latencyMs;
       totalTokens += metrics.totalTokens;
-      if (m.feedback === 'saved') {
-        savedCount += 1;
-      } else if (m.feedback === 'dismissed') {
-        dismissedCount += 1;
-      }
     }
 
     return {
       avgLatencyMs: Math.round(totalLatency / withMetrics.length),
       totalTokens,
-      savedCount,
-      dismissedCount,
-      ratedCount: savedCount + dismissedCount,
     };
   }, [messages]);
 
@@ -761,9 +722,6 @@ function ChatPage() {
     <Container
       maxWidth="md"
       sx={{
-        // Stage 11: the app shell now renders a GlobalNavBar above this
-        // page, so this Container fills the remaining vertical space
-        // instead of the whole viewport.
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
@@ -907,7 +865,18 @@ function ChatPage() {
             </Button>
           ) : null}
 
-          <ExportMenu messages={messages} disabled={isStreaming} />
+          <Tooltip title="Export">
+            <span>
+              <IconButton
+                size="small"
+                onClick={handleMainExportClick}
+                aria-label="Start export selection"
+                disabled={isStreaming || messages.length === 0}
+              >
+                <DownloadOutlinedIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
 
           <Tooltip title="System prompt">
             <span>
@@ -995,6 +964,7 @@ function ChatPage() {
         ) : (
           visibleRows.map((row) => {
             if (row.sides.length === 1) {
+              const messageId = row.sides[0].message.id;
               return (
                 <SingleMessageRow
                   key={row.key}
@@ -1002,34 +972,69 @@ function ChatPage() {
                   isSearching={isSearching}
                   expandedIds={expandedIds}
                   onToggleCard={handleToggleCard}
-                  onFeedback={handleMessageFeedback}
                   onDelete={handleDeleteMessage}
+                  selectionMode={selectionMode}
+                  selected={selectedMessageIds.has(messageId)}
+                  onToggleSelected={handleToggleSelected}
+                  onStartSelectionExport={handleStartSelectionExport}
                 />
               );
             }
 
             const left = row.sides[0];
             const right = row.sides[1] ?? row.sides[0];
-            const diffLabel = computePairDiffLabel(left, right);
+            const pairId =
+              left.message.comparePairId ??
+              right.message.comparePairId ??
+              row.key;
 
             return (
               <ComparePairRow
                 key={row.key}
                 left={left}
                 right={right}
-                diffLabel={diffLabel}
                 isSearching={isSearching}
                 expandedIds={expandedIds}
                 onToggleCard={handleToggleCard}
-                onFeedback={handleMessageFeedback}
                 onDelete={handleDeleteMessage}
+                selectionMode={selectionMode}
+                leftSelected={selectedMessageIds.has(left.message.id)}
+                rightSelected={selectedMessageIds.has(right.message.id)}
+                onToggleSelected={handleToggleSelected}
+                onStartSelectionExport={handleStartSelectionExport}
+                diffModeEnabled={diffModePairs.has(pairId)}
+                onToggleDiffMode={handleToggleDiffMode}
               />
             );
           })
         )}
       </Paper>
 
-      <ChatInput onSend={handleSend} disabled={isStreaming} />
+      {selectionMode ? (
+        <Box
+          sx={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 1,
+          }}
+        >
+          <Button
+            variant="outlined"
+            startIcon={<ArrowBackIcon />}
+            onClick={handleExitSelectionMode}
+          >
+            Back
+          </Button>
+          <ExportMenu
+            messages={selectedMessages}
+            onAfterExport={handleExitSelectionMode}
+            variant="button"
+          />
+        </Box>
+      ) : (
+        <ChatInput onSend={handleSend} disabled={isStreaming} />
+      )}
 
       <ErrorSnackbar
         open={errorMessage.length > 0}

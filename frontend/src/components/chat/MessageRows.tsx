@@ -5,8 +5,10 @@
 //
 // This module owns the visual structure of a single message row and of
 // a compare pair row, but it does not own any application state. All
-// state (expandedIds, search query flag, toggle handler, feedback
-// handler, delete handler) is passed in as props by ChatPage.
+// state (expandedIds, search query flag, toggle handler, delete handler,
+// selection mode flag, per-message selected flag, selection toggle
+// handler, per-message export trigger, diff mode flag, diff mode toggle
+// handler) is passed in as props by ChatPage.
 //
 // The wrapper Box with "flexShrink: 0" is part of each row so the
 // single-scroll feed contract continues to hold: an expanded card grows
@@ -15,86 +17,145 @@
 // "overflow: hidden" by default, which would otherwise resolve its
 // automatic minimum height to 0 inside a column flex parent.
 //
-// Stage 9: MessageSideContent now also renders MessageMetricsBar below
+// Stage 9 metrics: MessageSideContent renders MessageMetricsBar below
 // the response content when the message has finished streaming and has
-// metrics attached. The feedback handler is threaded through from
-// ChatPage via the onFeedback prop.
+// metrics attached.
 //
 // Stage 13 (Final polish and adaptivity):
 //   - All three exported components are wrapped in React.memo. The
 //     ChatPage orchestrator recreates these rows only when the messages
 //     array actually changes (renderedMessages is memoized on
 //     [messages]), so memoization here reliably skips re-renders
-//     triggered by unrelated state changes (search query, expand /
-//     collapse toggles, feedback updates on a different message,
-//     snackbar visibility, etc.).
+//     triggered by unrelated state changes.
 //
 // Post-Stage 13 additions:
-//   - The model chip that used to live only inside ComparePairRow has
-//     been moved into MessageSideContent. This makes the label appear
-//     uniformly above every assistant response, whether it was produced
-//     in single mode or in compare mode. Single-mode placeholders now
-//     carry a modelId (see ChatPage.handleSend), so the same chip shows
-//     up there too. ComparePairRow no longer renders its own chip to
-//     avoid a duplicate.
-//   - Each message row now has a small delete icon in the top-right
-//     corner, revealed on hover via the "&:hover .msg-delete-btn"
-//     rule on the wrapping Box. The button is hidden entirely while the
-//     message is still streaming so an in-flight response cannot be
-//     deleted from under its own stream. The onDelete handler is
-//     threaded through from ChatPage.
-import { memo } from 'react';
-import { Alert, Box, Chip, IconButton } from '@mui/material';
-import type { ReactNode } from 'react';
+//   - The model chip lives inside MessageSideContent, so the label
+//     appears uniformly above every assistant response.
+//   - Each message row has a small delete icon in the top-right corner,
+//     revealed on hover. It is hidden while the message is still
+//     streaming and while the app is in selection mode.
+//
+// Feedback removal:
+//   - The Save / Dismiss rating buttons and the onFeedback prop chain
+//     have been removed from the product. The MessageFeedback type and
+//     the optional UIMessage.feedback field remain in the type system
+//     purely for backward compatibility with persisted sessionStorage
+//     entries; they are no longer produced or consumed anywhere in the
+//     UI.
+//
+// Selection mode:
+//   - In selection mode a circular checkbox appears on the left of each
+//     message side, and the content shifts right to make room. Both
+//     user messages and assistant responses are selectable.
+//   - Each assistant side also shows a compact per-message export
+//     trigger (a small IconButton with the download icon) below the
+//     response content. Clicking it enters selection mode with only
+//     that message pre-selected.
+//   - The delete button and the per-message export trigger are hidden
+//     while selection mode is active: the only actions available in
+//     that mode are toggling the checkbox, using the header's Back
+//     button, or triggering the transformed Export button.
+//
+// Diff mode:
+//   - ComparePairRow hosts a compact "Diff mode" switch that toggles
+//     the per-pair diff mode. When enabled for a pair, PairDiffPanel is
+//     rendered above the SplitView and each plan side is rendered with
+//     inline highlighting (DiffPlanCard).
+//   - The diff-mode state is owned by ChatPage (a Set<string> of
+//     comparePairId values) and threaded down as two props. This module
+//     remains a pure presentational layer.
+
+import { memo, useMemo } from 'react';
+import {
+  Box,
+  Checkbox,
+  Chip,
+  FormControlLabel,
+  IconButton,
+  Switch,
+  Tooltip,
+} from '@mui/material';
+import type { ChangeEvent, ReactNode } from 'react';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import ChatMessage from './ChatMessage';
+import DiffPlanCard from './DiffPlanCard';
 import IdeaCard from './IdeaCard';
 import MessageMetricsBar from './MessageMetricsBar';
+import PairDiffPanel from './PairDiffPanel';
 import SplitView from './SplitView';
 import { getModelLabel } from '../../pages/chatPageHelpers';
 import type { RenderedMessage } from '../../pages/chatPageHelpers';
-import type { MessageFeedback } from '../../types/chat';
+import { computePlanHighlights } from '../../utils/diffHighlights';
+import type { PlanHighlights } from '../../utils/diffHighlights';
 
 interface MessageSideContentProps {
   side: RenderedMessage;
   isSearching: boolean;
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
-  onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
   onDelete: (id: string) => void;
+  // Selection mode additions. When selectionMode is false, the checkbox
+  // is not rendered and the message content is not shifted.
+  selectionMode: boolean;
+  selected: boolean;
+  onToggleSelected: (id: string) => void;
+  onStartSelectionExport: (id: string) => void;
+  // Optional. When provided, and the parsed response is a "plan", the
+  // plan is rendered via DiffPlanCard (with inline highlighting) instead
+  // of IdeaCard. Undefined for single-mode rows and for compare pairs
+  // whose diff mode is off.
+  diffHighlights?: PlanHighlights;
 }
 
 // Renders one side of a row (either a single message or one half of a
 // compare pair). Dispatches on the parsed response kind:
-//   - "plan"   -> IdeaCard (collapsible)
+//   - "plan"   -> DiffPlanCard (when diffHighlights is set) or IdeaCard
 //   - "answer" -> ChatMessage with content replaced by parsed.text
 //   - else     -> ChatMessage with the raw message content
 // When the message is a finished assistant response with metrics, a
 // compact MessageMetricsBar is rendered below the content.
 // A model chip is rendered above the content for every assistant
-// message that carries a modelId. A small delete icon is revealed on
-// hover in the top-right corner; it is hidden while the message is
-// still streaming.
+// message that carries a modelId.
+// In selection mode a circular checkbox appears on the left of the
+// content, and the content shifts right. A per-message export trigger
+// is rendered below every finished assistant response unless the app is
+// already in selection mode.
 export const MessageSideContent = memo(function MessageSideContent({
   side,
   isSearching,
   expandedIds,
   onToggleCard,
-  onFeedback,
   onDelete,
+  selectionMode,
+  selected,
+  onToggleSelected,
+  onStartSelectionExport,
+  diffHighlights,
 }: MessageSideContentProps): ReactNode {
   const { message, parsed } = side;
 
   let content: ReactNode;
   if (parsed?.kind === 'plan') {
     const isExpanded = isSearching || expandedIds.has(message.id);
-    content = (
-      <IdeaCard
-        plan={parsed}
-        expanded={isExpanded}
-        onToggle={() => onToggleCard(message.id)}
-      />
-    );
+    if (diffHighlights) {
+      content = (
+        <DiffPlanCard
+          plan={parsed}
+          highlights={diffHighlights}
+          expanded={isExpanded}
+          onToggle={() => onToggleCard(message.id)}
+        />
+      );
+    } else {
+      content = (
+        <IdeaCard
+          plan={parsed}
+          expanded={isExpanded}
+          onToggle={() => onToggleCard(message.id)}
+        />
+      );
+    }
   } else if (parsed?.kind === 'answer') {
     content = <ChatMessage message={{ ...message, content: parsed.text }} />;
   } else {
@@ -107,63 +168,85 @@ export const MessageSideContent = memo(function MessageSideContent({
     !message.isStreaming &&
     metrics !== undefined;
 
-  // Single-mode assistant responses now carry a modelId, so the same
-  // model chip that previously existed only inside ComparePairRow is
-  // rendered here for every assistant message that has one. This keeps
-  // the label consistent between single and compare modes and lets
-  // ComparePairRow drop its own duplicate chip.
   const showModelChip =
     message.role === 'assistant' && Boolean(message.modelId);
 
-  // The delete button is hidden while a message is still streaming so
-  // an in-flight response cannot be removed from under its own stream.
-  // User messages never have isStreaming, so they always show the
-  // button.
-  const showDeleteButton = !message.isStreaming;
+  // The delete button is hidden while the message is still streaming and
+  // while selection mode is active.
+  const showDeleteButton = !message.isStreaming && !selectionMode;
+
+  // The per-message export trigger is shown only on finished assistant
+  // responses, and only outside selection mode.
+  const showExportButton =
+    message.role === 'assistant' &&
+    !message.isStreaming &&
+    !selectionMode;
 
   return (
-    <Box
-      sx={{
-        position: 'relative',
-        '&:hover .msg-delete-btn': { opacity: 1 },
-      }}
-    >
-      {showModelChip ? (
-        <Box sx={{ mb: 0.5 }}>
-          <Chip
-            size="small"
-            variant="outlined"
-            color="primary"
-            label={getModelLabel(message.modelId)}
-          />
-        </Box>
-      ) : null}
-      {content}
-      {showMetrics && metrics ? (
-        <MessageMetricsBar
-          metrics={metrics}
-          feedback={message.feedback}
-          onFeedback={(fb) => onFeedback(message.id, fb)}
+    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+      {selectionMode ? (
+        <Checkbox
+          size="small"
+          checked={selected}
+          onChange={() => onToggleSelected(message.id)}
+          slotProps={{ input: { 'aria-label': 'Select message' } }}
+          sx={{ mt: 0.5, ml: -0.5 }}
         />
       ) : null}
-      {showDeleteButton ? (
-        <IconButton
-          className="msg-delete-btn"
-          size="small"
-          onClick={() => onDelete(message.id)}
-          aria-label="Delete message"
-          sx={{
-            position: 'absolute',
-            top: 0,
-            right: 0,
-            opacity: 0,
-            transition: 'opacity 0.15s',
-            zIndex: 2,
-          }}
-        >
-          <DeleteOutlinedIcon fontSize="small" />
-        </IconButton>
-      ) : null}
+      <Box
+        sx={{
+          position: 'relative',
+          flex: 1,
+          minWidth: 0,
+          '&:hover .msg-delete-btn': { opacity: 1 },
+        }}
+      >
+        {showModelChip ? (
+          <Box sx={{ mb: 0.5 }}>
+            <Chip
+              size="small"
+              variant="outlined"
+              color="primary"
+              label={getModelLabel(message.modelId)}
+            />
+          </Box>
+        ) : null}
+        {content}
+        {showMetrics && metrics ? (
+          <MessageMetricsBar metrics={metrics} />
+        ) : null}
+        {showExportButton ? (
+          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 0.5 }}>
+            <Tooltip title="Export this message">
+              <IconButton
+                size="small"
+                onClick={() => onStartSelectionExport(message.id)}
+                aria-label="Export this message"
+              >
+                <DownloadOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          </Box>
+        ) : null}
+        {showDeleteButton ? (
+          <IconButton
+            className="msg-delete-btn"
+            size="small"
+            onClick={() => onDelete(message.id)}
+            aria-label="Delete message"
+            sx={{
+              position: 'absolute',
+              top: 0,
+              right: 0,
+              opacity: 0,
+              transition: 'opacity 0.15s',
+              zIndex: 2,
+            }}
+          >
+            <DeleteOutlinedIcon fontSize="small" />
+          </IconButton>
+        ) : null}
+      </Box>
     </Box>
   );
 });
@@ -173,19 +256,26 @@ interface SingleMessageRowProps {
   isSearching: boolean;
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
-  onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
   onDelete: (id: string) => void;
+  selectionMode: boolean;
+  selected: boolean;
+  onToggleSelected: (id: string) => void;
+  onStartSelectionExport: (id: string) => void;
 }
 
 // Renders a row that contains exactly one message (a user message, or a
-// single-model assistant response).
+// single-model assistant response). Diff mode is not applicable to
+// single rows, so no diffHighlights prop is threaded here.
 export const SingleMessageRow = memo(function SingleMessageRow({
   side,
   isSearching,
   expandedIds,
   onToggleCard,
-  onFeedback,
   onDelete,
+  selectionMode,
+  selected,
+  onToggleSelected,
+  onStartSelectionExport,
 }: SingleMessageRowProps): ReactNode {
   return (
     <Box sx={{ flexShrink: 0 }}>
@@ -194,8 +284,11 @@ export const SingleMessageRow = memo(function SingleMessageRow({
         isSearching={isSearching}
         expandedIds={expandedIds}
         onToggleCard={onToggleCard}
-        onFeedback={onFeedback}
         onDelete={onDelete}
+        selectionMode={selectionMode}
+        selected={selected}
+        onToggleSelected={onToggleSelected}
+        onStartSelectionExport={onStartSelectionExport}
       />
     </Box>
   );
@@ -204,36 +297,116 @@ export const SingleMessageRow = memo(function SingleMessageRow({
 interface ComparePairRowProps {
   left: RenderedMessage;
   right: RenderedMessage;
-  diffLabel: string | null;
   isSearching: boolean;
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
-  onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
   onDelete: (id: string) => void;
+  selectionMode: boolean;
+  leftSelected: boolean;
+  rightSelected: boolean;
+  onToggleSelected: (id: string) => void;
+  onStartSelectionExport: (id: string) => void;
+  // Diff mode for this specific compare pair.
+  diffModeEnabled: boolean;
+  onToggleDiffMode: (pairId: string) => void;
 }
 
-// Renders one compare pair: an optional "Differs: ..." alert, followed
-// by a SplitView with a side content in each column. The per-side model
-// chip is no longer rendered here: it is now part of MessageSideContent
-// (see the comment there), so it appears uniformly in single and
-// compare modes without duplication.
+// Renders one compare pair. The header row contains the diff-mode
+// switch. When diff mode is on for this pair, a PairDiffPanel is
+// rendered above the SplitView and each plan side is rendered with
+// inline highlighting (DiffPlanCard). The per-side model chip lives
+// inside MessageSideContent, so both columns show it uniformly.
+//
+// Selection mode: each side carries its own checkbox and its own
+// per-message export trigger. Both sides of a pair can be selected
+// independently.
 export const ComparePairRow = memo(function ComparePairRow({
   left,
   right,
-  diffLabel,
   isSearching,
   expandedIds,
   onToggleCard,
-  onFeedback,
   onDelete,
+  selectionMode,
+  leftSelected,
+  rightSelected,
+  onToggleSelected,
+  onStartSelectionExport,
+  diffModeEnabled,
+  onToggleDiffMode,
 }: ComparePairRowProps): ReactNode {
+  // A pair is "ready" for diff inspection only when neither side is
+  // still streaming. While a stream is in flight the toggle is disabled
+  // and the panel / highlighting are not computed.
+  const pairReady = !left.message.isStreaming && !right.message.isStreaming;
+
+  // Both sides of a compare pair share the same comparePairId; fall back
+  // to the right side just in case, and to an empty string as a last
+  // resort (the toggle is then a no-op).
+  const pairId =
+    left.message.comparePairId ?? right.message.comparePairId ?? '';
+
+  // Compute the per-side highlight maps only when diff mode is actually
+  // on for this pair, the pair has finished streaming, and both sides
+  // parsed as "plan" responses. Otherwise highlighting is not
+  // applicable and we bail out early to avoid wasted work.
+  const highlights = useMemo<{
+    left: PlanHighlights;
+    right: PlanHighlights;
+  } | null>(() => {
+    if (!diffModeEnabled || !pairReady) {
+      return null;
+    }
+    if (left.parsed?.kind !== 'plan' || right.parsed?.kind !== 'plan') {
+      return null;
+    }
+    return {
+      left: computePlanHighlights(left.parsed, right.parsed),
+      right: computePlanHighlights(right.parsed, left.parsed),
+    };
+  }, [diffModeEnabled, pairReady, left, right]);
+
+  const handleDiffToggle = (
+    _event: ChangeEvent<HTMLInputElement>,
+    checked: boolean,
+  ): void => {
+    if (!pairId) {
+      return;
+    }
+    if (checked === diffModeEnabled) {
+      return;
+    }
+    onToggleDiffMode(pairId);
+  };
+
   return (
     <Box sx={{ flexShrink: 0 }}>
-      {diffLabel ? (
-        <Alert severity="info" sx={{ mb: 1, py: 0.25 }}>
-          Differs: {diffLabel}
-        </Alert>
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1.5,
+          mb: 1,
+          flexWrap: 'wrap',
+        }}
+      >
+        <FormControlLabel
+          control={
+            <Switch
+              size="small"
+              checked={diffModeEnabled}
+              onChange={handleDiffToggle}
+              disabled={!pairReady}
+            />
+          }
+          label="Diff mode"
+        />
+      </Box>
+
+      {diffModeEnabled && pairReady ? (
+        <PairDiffPanel left={left} right={right} />
       ) : null}
+
       <SplitView
         left={
           <MessageSideContent
@@ -241,8 +414,12 @@ export const ComparePairRow = memo(function ComparePairRow({
             isSearching={isSearching}
             expandedIds={expandedIds}
             onToggleCard={onToggleCard}
-            onFeedback={onFeedback}
             onDelete={onDelete}
+            selectionMode={selectionMode}
+            selected={leftSelected}
+            onToggleSelected={onToggleSelected}
+            onStartSelectionExport={onStartSelectionExport}
+            diffHighlights={highlights?.left}
           />
         }
         right={
@@ -251,8 +428,12 @@ export const ComparePairRow = memo(function ComparePairRow({
             isSearching={isSearching}
             expandedIds={expandedIds}
             onToggleCard={onToggleCard}
-            onFeedback={onFeedback}
             onDelete={onDelete}
+            selectionMode={selectionMode}
+            selected={rightSelected}
+            onToggleSelected={onToggleSelected}
+            onStartSelectionExport={onStartSelectionExport}
+            diffHighlights={highlights?.right}
           />
         }
       />
