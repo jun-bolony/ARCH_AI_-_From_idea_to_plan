@@ -8,7 +8,7 @@
 // state (expandedIds, search query flag, toggle handler, delete handler,
 // selection mode flag, per-message selected flag, selection toggle
 // handler, per-message export trigger, diff mode flag, diff mode toggle
-// handler) is passed in as props by ChatPage.
+// handler, feedback handler) is passed in as props by ChatPage.
 //
 // The wrapper Box with "flexShrink: 0" is part of each row so the
 // single-scroll feed contract continues to hold: an expanded card grows
@@ -35,13 +35,12 @@
 //     revealed on hover. It is hidden while the message is still
 //     streaming and while the app is in selection mode.
 //
-// Feedback removal:
-//   - The Save / Dismiss rating buttons and the onFeedback prop chain
-//     have been removed from the product. The MessageFeedback type and
-//     the optional UIMessage.feedback field remain in the type system
-//     purely for backward compatibility with persisted sessionStorage
-//     entries; they are no longer produced or consumed anywhere in the
-//     UI.
+// Feedback (thumbs up / thumbs down):
+//   - MessageMetricsBar renders a pair of thumbs up / thumbs down
+//     buttons below every finished assistant response. The rating is
+//     stored in UIMessage.feedback and is controlled by ChatPage via
+//     the onFeedback callback that is threaded down through every row
+//     component in this module.
 //
 // Selection mode:
 //   - In selection mode a circular checkbox appears on the left of each
@@ -88,6 +87,7 @@ import { getModelLabel } from '../../pages/chatPageHelpers';
 import type { RenderedMessage } from '../../pages/chatPageHelpers';
 import { computePlanHighlights } from '../../utils/diffHighlights';
 import type { PlanHighlights } from '../../utils/diffHighlights';
+import type { MessageFeedback } from '../../types/chat';
 
 interface MessageSideContentProps {
   side: RenderedMessage;
@@ -95,6 +95,10 @@ interface MessageSideContentProps {
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
   onDelete: (id: string) => void;
+  // Feedback: forwards a per-message rating change to ChatPage.
+  // Internal values are 'saved' (thumbs up), 'dismissed' (thumbs down)
+  // and undefined (no rating).
+  onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
   // Selection mode additions. When selectionMode is false, the checkbox
   // is not rendered and the message content is not shifted.
   selectionMode: boolean;
@@ -127,6 +131,7 @@ export const MessageSideContent = memo(function MessageSideContent({
   expandedIds,
   onToggleCard,
   onDelete,
+  onFeedback,
   selectionMode,
   selected,
   onToggleSelected,
@@ -213,7 +218,11 @@ export const MessageSideContent = memo(function MessageSideContent({
         ) : null}
         {content}
         {showMetrics && metrics ? (
-          <MessageMetricsBar metrics={metrics} />
+          <MessageMetricsBar
+            metrics={metrics}
+            feedback={message.feedback}
+            onFeedback={(feedback) => onFeedback(message.id, feedback)}
+          />
         ) : null}
         {showExportButton ? (
           <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 0.5 }}>
@@ -257,6 +266,7 @@ interface SingleMessageRowProps {
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
   onDelete: (id: string) => void;
+  onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
   selectionMode: boolean;
   selected: boolean;
   onToggleSelected: (id: string) => void;
@@ -272,6 +282,7 @@ export const SingleMessageRow = memo(function SingleMessageRow({
   expandedIds,
   onToggleCard,
   onDelete,
+  onFeedback,
   selectionMode,
   selected,
   onToggleSelected,
@@ -285,6 +296,7 @@ export const SingleMessageRow = memo(function SingleMessageRow({
         expandedIds={expandedIds}
         onToggleCard={onToggleCard}
         onDelete={onDelete}
+        onFeedback={onFeedback}
         selectionMode={selectionMode}
         selected={selected}
         onToggleSelected={onToggleSelected}
@@ -301,6 +313,7 @@ interface ComparePairRowProps {
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
   onDelete: (id: string) => void;
+  onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
   selectionMode: boolean;
   leftSelected: boolean;
   rightSelected: boolean;
@@ -327,6 +340,7 @@ export const ComparePairRow = memo(function ComparePairRow({
   expandedIds,
   onToggleCard,
   onDelete,
+  onFeedback,
   selectionMode,
   leftSelected,
   rightSelected,
@@ -415,6 +429,7 @@ export const ComparePairRow = memo(function ComparePairRow({
             expandedIds={expandedIds}
             onToggleCard={onToggleCard}
             onDelete={onDelete}
+            onFeedback={onFeedback}
             selectionMode={selectionMode}
             selected={leftSelected}
             onToggleSelected={onToggleSelected}
@@ -429,6 +444,7 @@ export const ComparePairRow = memo(function ComparePairRow({
             expandedIds={expandedIds}
             onToggleCard={onToggleCard}
             onDelete={onDelete}
+            onFeedback={onFeedback}
             selectionMode={selectionMode}
             selected={rightSelected}
             onToggleSelected={onToggleSelected}

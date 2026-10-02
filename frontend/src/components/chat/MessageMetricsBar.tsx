@@ -1,29 +1,47 @@
 // frontend/src/components/chat/MessageMetricsBar.tsx
 //
 // Stage 9: a compact metrics strip rendered below each finished
-// assistant response. Shows the measured latency and the total token
-// count (with a tooltip containing the prompt / completion breakdown).
+// assistant response. Shows the measured latency, the total token
+// count (with a tooltip containing the prompt / completion breakdown),
+// and a pair of thumbs up / thumbs down buttons.
 //
-// The component is purely presentational: it owns no application state.
+// The component is purely presentational: it owns no application
+// state. The rating value lives in UIMessage.feedback and is
+// controlled by the parent through the onFeedback callback.
 //
-// Post-Stage 13 removal: the Save / Dismiss rating buttons have been
-// removed from the product, along with the entire feedback prop chain.
-// The MessageFeedback type and the optional UIMessage.feedback field
-// remain in the type system only for backward compatibility with
-// persisted sessionStorage entries; they are no longer produced or
-// consumed anywhere in the UI.
+// The internal MessageFeedback values are unchanged from the earlier
+// Save / Dismiss buttons: 'saved' is the thumbs-up state and
+// 'dismissed' is the thumbs-down state. Clicking an already-active
+// button clears the rating (onFeedback(undefined)), matching the
+// toggle behavior of the original implementation.
 
-import { Box, Tooltip, Typography } from '@mui/material';
-import type { MessageMetrics } from '../../types/chat';
+import { Box, IconButton, Tooltip, Typography } from '@mui/material';
+import ThumbDownOutlinedIcon from '@mui/icons-material/ThumbDownOutlined';
+import ThumbUpOutlinedIcon from '@mui/icons-material/ThumbUpOutlined';
+import type { MessageFeedback, MessageMetrics } from '../../types/chat';
 import { formatLatency } from '../../pages/chatPageHelpers';
 
 interface MessageMetricsBarProps {
   metrics: MessageMetrics;
+  feedback?: MessageFeedback;
+  onFeedback: (feedback: MessageFeedback | undefined) => void;
 }
 
 export default function MessageMetricsBar({
   metrics,
+  feedback,
+  onFeedback,
 }: MessageMetricsBarProps) {
+  // Clicking an active button clears the rating. Otherwise it sets the
+  // corresponding state.
+  const handleLike = (): void => {
+    onFeedback(feedback === 'saved' ? undefined : 'saved');
+  };
+
+  const handleDislike = (): void => {
+    onFeedback(feedback === 'dismissed' ? undefined : 'dismissed');
+  };
+
   return (
     <Box
       sx={{
@@ -33,6 +51,7 @@ export default function MessageMetricsBar({
         mt: 0.5,
         px: 1,
         color: 'text.secondary',
+        flexWrap: 'wrap',
       }}
     >
       <Typography variant="caption">
@@ -50,6 +69,34 @@ export default function MessageMetricsBar({
           {metrics.totalTokens.toLocaleString()} tokens
         </Typography>
       </Tooltip>
+
+      <Box sx={{ display: 'flex', alignItems: 'center', ml: 0.5 }}>
+        <Tooltip title="Helpful">
+          <IconButton
+            size="small"
+            onClick={handleLike}
+            aria-label="Mark response as helpful"
+            sx={{
+              color: feedback === 'saved' ? 'success.main' : 'inherit',
+            }}
+          >
+            <ThumbUpOutlinedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+
+        <Tooltip title="Not helpful">
+          <IconButton
+            size="small"
+            onClick={handleDislike}
+            aria-label="Mark response as not helpful"
+            sx={{
+              color: feedback === 'dismissed' ? 'error.main' : 'inherit',
+            }}
+          >
+            <ThumbDownOutlinedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      </Box>
     </Box>
   );
 }

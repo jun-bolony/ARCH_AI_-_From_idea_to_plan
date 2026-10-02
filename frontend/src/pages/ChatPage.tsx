@@ -45,13 +45,23 @@
 //   - Each assistant response is timed on the client.
 //   - Token usage is delivered by the backend as a final SSE chunk and
 //     attached to the message.
-//   - MessageMetricsBar renders latency + tokens below each finished
-//     response. The Save / Dismiss rating buttons have been removed
-//     from the product: the feedback loop is no longer part of the UI.
-//     MessageFeedback and UIMessage.feedback remain in the type system
-//     only for backward compatibility with persisted data.
+//   - MessageMetricsBar renders latency, tokens, and a pair of thumbs
+//     up / thumbs down buttons below each finished response.
 //   - SessionDashboard renders aggregate stats above the feed:
-//     average latency and total tokens.
+//     average latency, total tokens, and the liked / disliked tally.
+//
+// Adaptive planning (preferences from feedback):
+//   - Thumbs up / thumbs down ratings feed a lightweight preference
+//     profile (utils/preferences.ts). Once the profile crosses a
+//     minimum-signal threshold, a compact directive block is appended
+//     to the system prompt of every subsequent request, nudging the
+//     model toward the style (typically detail level) the user has
+//     endorsed.
+//   - The block is never persisted: it is recomputed from UIMessage[]
+//     on every send, so Clear history and message deletion both reset
+//     it automatically.
+//   - The internal rating values are unchanged from Stage 9:
+//     'saved' = thumbs up, 'dismissed' = thumbs down.
 //
 // Stage 10 (Export to working artifacts):
 //   - ExportMenu (in its new selection-mode variant) offers six
@@ -162,6 +172,7 @@ import { streamChat } from '../services/api';
 import { AVAILABLE_MODELS } from '../types/chat';
 import type {
   ChatApiMessage,
+  MessageFeedback,
   MessageMetrics,
   ProjectResponse,
   TokenUsage,
@@ -178,6 +189,10 @@ import {
   savePromptSettings,
 } from '../utils/promptStorage';
 import type { PromptSettings } from '../utils/promptStorage';
+import {
+  computePreferenceProfile,
+  formatPreferenceBlock,
+} from '../utils/preferences';
 import {
   DEFAULT_COMPARE_MODEL_A,
   DEFAULT_COMPARE_MODEL_B,
@@ -294,6 +309,24 @@ function ChatPage() {
 
   const systemPrompt = promptSettings.prompt;
 
+  // Adaptive planning: derive the preference profile from the current
+  // messages and, if it is ready, format it as a short directive block.
+  // Both values are recomputed whenever the messages array changes; the
+  // block is null until the profile crosses its thresholds, so the very
+  // first requests are unaffected. The profile is never persisted: it
+  // is always derived from the in-memory message list, which keeps the
+  // Zero Server Storage policy intact and makes Clear history /
+  // deletion reset the personalization automatically.
+  const preferenceProfile = useMemo(
+    () => computePreferenceProfile(messages),
+    [messages],
+  );
+
+  const preferenceBlock = useMemo(
+    () => formatPreferenceBlock(preferenceProfile),
+    [preferenceProfile],
+  );
+
   // Aborts the currently running stream (if any).
   const handleStop = useCallback((): void => {
     abortControllerRef.current?.abort();
@@ -327,6 +360,19 @@ function ChatPage() {
       return next;
     });
   }, []);
+
+  // Feedback handler: attaches or clears the per-message rating. The
+  // value is stored verbatim in UIMessage.feedback, which means it is
+  // persisted by the existing auto-save effect and immediately picked
+  // up by the preference profile on the next send.
+  const handleMessageFeedback = useCallback(
+    (id: string, feedback: MessageFeedback | undefined): void => {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === id ? { ...m, feedback } : m)),
+      );
+    },
+    [],
+  );
 
   // --- Selection mode handlers ------------------------------------------
 
@@ -423,12 +469,14 @@ function ChatPage() {
           systemPrompt,
           text,
           modelA,
+          preferenceBlock,
         );
         const conversationB = buildConversation(
           messages,
           systemPrompt,
           text,
           modelB,
+          preferenceBlock,
         );
 
         setMessages((prev) => [
@@ -529,6 +577,7 @@ function ChatPage() {
         systemPrompt,
         text,
         null,
+        preferenceBlock,
       );
 
       setMessages((prev) => [...prev, userMessage, assistantPlaceholder]);
@@ -599,6 +648,7 @@ function ChatPage() {
       compareMode,
       compareModelA,
       compareModelB,
+      preferenceBlock,
     ],
   );
 
@@ -687,9 +737,10 @@ function ChatPage() {
     [],
   );
 
-  // Aggregate session stats for the SessionDashboard. The feedback
-  // counters (saved / dismissed / rated) have been removed together
-  // with the Save / Dismiss rating buttons.
+  // Aggregate session stats for the SessionDashboard. In addition to
+  // latency and tokens, this aggregates the liked / disliked tally from
+  // UIMessage.feedback so the dashboard can show the rating activity and
+  // drive the personalization indicator.
   const sessionStats = useMemo<SessionStats | null>(() => {
     const withMetrics = messages.filter(
       (m) => m.role === 'assistant' && !m.isStreaming && m.metrics,
@@ -700,6 +751,8 @@ function ChatPage() {
 
     let totalLatency = 0;
     let totalTokens = 0;
+    let likedCount = 0;
+    let dislikedCount = 0;
 
     for (const m of withMetrics) {
       const metrics = m.metrics;
@@ -708,11 +761,19 @@ function ChatPage() {
       }
       totalLatency += metrics.latencyMs;
       totalTokens += metrics.totalTokens;
+      if (m.feedback === 'saved') {
+        likedCount += 1;
+      } else if (m.feedback === 'dismissed') {
+        dislikedCount += 1;
+      }
     }
 
     return {
       avgLatencyMs: Math.round(totalLatency / withMetrics.length),
       totalTokens,
+      likedCount,
+      dislikedCount,
+      ratedCount: likedCount + dislikedCount,
     };
   }, [messages]);
 
@@ -913,7 +974,12 @@ function ChatPage() {
         Your data is stored only in this browser tab.
       </Alert>
 
-      {sessionStats ? <SessionDashboard stats={sessionStats} /> : null}
+      {sessionStats ? (
+        <SessionDashboard
+          stats={sessionStats}
+          personalized={preferenceProfile.ready}
+        />
+      ) : null}
 
       <Paper
         ref={scrollContainerRef}
@@ -973,6 +1039,7 @@ function ChatPage() {
                   expandedIds={expandedIds}
                   onToggleCard={handleToggleCard}
                   onDelete={handleDeleteMessage}
+                  onFeedback={handleMessageFeedback}
                   selectionMode={selectionMode}
                   selected={selectedMessageIds.has(messageId)}
                   onToggleSelected={handleToggleSelected}
@@ -997,6 +1064,7 @@ function ChatPage() {
                 expandedIds={expandedIds}
                 onToggleCard={handleToggleCard}
                 onDelete={handleDeleteMessage}
+                onFeedback={handleMessageFeedback}
                 selectionMode={selectionMode}
                 leftSelected={selectedMessageIds.has(left.message.id)}
                 rightSelected={selectedMessageIds.has(right.message.id)}

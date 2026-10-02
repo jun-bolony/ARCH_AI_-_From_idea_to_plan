@@ -95,6 +95,19 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
   }
 
   if (!response.ok) {
+    // v0.12.3: rate limiters respond with 429 and may set a Retry-After
+    // header (both express-rate-limit and our minInterval middleware do).
+    // Surface a concrete cooldown window instead of a generic message so
+    // the user understands what is happening and when to retry.
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('Retry-After');
+      const message = retryAfter
+        ? `Too many requests. Retry in ${retryAfter}s.`
+        : 'Too many requests. Please slow down.';
+      onError?.(message);
+      throw new Error(message);
+    }
+
     let message = `Request failed with status ${response.status}`;
     try {
       const data = (await response.json()) as { message?: string };

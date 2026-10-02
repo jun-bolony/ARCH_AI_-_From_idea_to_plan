@@ -4,10 +4,21 @@ import cors from 'cors';
 import helmet from 'helmet';
 import chatRoutes from './routes/chatRoutes';
 import { errorHandler } from './middleware/errorHandler';
-import { rateLimiter } from './middleware/rateLimiter';
+import {
+  burstLimiter,
+  sustainedLimiter,
+  dailyLimiter,
+  globalLimiter,
+} from './middleware/rateLimiter';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Trust the first hop (Render's reverse proxy) so req.ip reflects the
+// real client IP. Without this all requests would be attributed to the
+// proxy address and every rate limiter would operate on a single shared
+// bucket.
+app.set('trust proxy', 1);
 
 // Validate that at least one AI provider key is present.
 const hasGoogleKey = Boolean(process.env.GOOGLE_API_KEY);
@@ -30,17 +41,25 @@ if (!hasGoogleKey && !hasGroqKey) {
 // helmet() does not alter the response status code, so it is safe to
 // run above /api/health. cors() only adds headers, it does not reject
 // requests by itself, so it is also safe to run above /api/health.
+//
+// exposedHeaders: ['Retry-After'] makes the cooldown window visible to
+// JavaScript on cross-origin 429 responses (Vercel -> Render in prod).
+// Without it the browser hides the header, api.ts falls back to a
+// generic "Too many requests" message, and the user cannot tell how
+// long to wait. Same-origin dev traffic via the Vite proxy is
+// unaffected either way.
 app.use(helmet());
 app.use(cors({
   origin: process.env.FRONTEND_URL || 'http://localhost:5173',
-  credentials: true
+  credentials: true,
+  exposedHeaders: ['Retry-After'],
 }));
 
 // Health check for Cron-Job.org and for the useBackendHealth hook.
 //
 // Registered AFTER helmet() and cors() so the response always carries
-// the cross-origin headers, but BEFORE express.json() and the rate
-// limiter so that:
+// the cross-origin headers, but BEFORE express.json() and all rate
+// limiters so that:
 //   - a burst of /api/chat traffic from the same IP cannot push the
 //     health probe into a 429 (the external "alarm clock" would then
 //     consider the backend down and could disable itself, letting
@@ -61,7 +80,30 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use(express.json({ limit: '1mb' }));
-app.use(rateLimiter);
+
+// Strict per-IP chain for the chat endpoint (v0.12.3).
+//
+// Order matters: burst -> sustained -> daily -> global.
+// The global limiter is last on purpose because its bucket is shared
+// across all IPs and should only be touched by genuine traffic that has
+// already passed the cheaper per-IP checks.
+//
+// All four limiters are no-ops in development unless RATE_LIMIT_STRICT=true.
+//
+// NOTE: The 2-second min-interval middleware was removed in v0.12.3.
+// It rejected the second request of a Compare pair (Promise.all fires
+// both fetches within milliseconds of each other from the same tab and
+// the same IP), which left only one side of the pair alive and made
+// groupIntoRows render it as a single message. Its protective role is
+// already covered by burstLimiter (3 requests / 10s), which does not
+// penalize legitimate parallel compare requests.
+app.use(
+  '/api/chat',
+  burstLimiter,
+  sustainedLimiter,
+  dailyLimiter,
+  globalLimiter,
+);
 
 app.use('/api/chat', chatRoutes);
 

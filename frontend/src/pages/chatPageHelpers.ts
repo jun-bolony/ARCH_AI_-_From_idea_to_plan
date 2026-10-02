@@ -14,6 +14,13 @@
 // removed. The top-level "Differs: ..." indicator it produced always
 // reported the same sections and added no actionable information on top
 // of the inline highlighting already provided by DiffPlanCard.
+//
+// Preferences (adaptive planning): buildConversation accepts an
+// optional preference block that is appended to the system prompt of
+// the outgoing request. The block is produced by
+// utils/preferences.ts and is only present once the user's thumbs up /
+// thumbs down signal has crossed a minimum threshold. Until then the
+// effective prompt is byte-for-byte identical to the raw system prompt.
 
 import { AVAILABLE_MODELS } from '../types/chat';
 import type {
@@ -165,12 +172,26 @@ export function normalizeAssistantContentForHistory(
 //
 // In both modes the raw assistant JSON is normalized to a clean
 // human-readable form before being placed into the conversation.
+//
+// Adaptive planning: the optional preferenceBlock argument is appended
+// to the system prompt when it is a non-empty string. It is produced by
+// utils/preferences.ts from the user's thumbs up / thumbs down history
+// and is only emitted once the profile crosses its minimum-signal
+// threshold. When it is null or empty, the effective prompt is exactly
+// the raw systemPrompt - no behavioral change for the first requests
+// of a session.
 export function buildConversation(
   messages: UIMessage[],
   systemPrompt: string,
   newUserText: string,
   modelFilter: string | null,
+  preferenceBlock?: string | null,
 ): ChatApiMessage[] {
+  const effectivePrompt =
+    preferenceBlock && preferenceBlock.length > 0
+      ? `${systemPrompt}\n\n${preferenceBlock}`
+      : systemPrompt;
+
   const seenPairs = new Set<string>();
   const turns: ChatApiMessage[] = [];
 
@@ -206,7 +227,7 @@ export function buildConversation(
   }
 
   return [
-    { role: 'system', content: systemPrompt },
+    { role: 'system', content: effectivePrompt },
     ...turns,
     { role: 'user', content: newUserText },
   ];
