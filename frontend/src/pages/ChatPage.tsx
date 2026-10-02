@@ -93,6 +93,22 @@
 //     persisted to sessionStorage, and they are cleared on Clear
 //     history.
 //
+// Filter sidebar:
+//   - A left-hand MUI Drawer exposes turn-level filters: feedback,
+//     model, mode (single / compare), token bounds, and message
+//     integrity.
+//   - Filtering is purely visual: hidden turns are removed from
+//     visibleRows but never from UIMessage[], sessionStorage, or the
+//     conversation sent to the API.
+//   - A turn is one user message plus all assistant replies that
+//     immediately follow it. Hiding a turn hides both the request
+//     and every reply that belongs to it.
+//   - On stream start the filters are reset and the sidebar is closed
+//     so that an in-flight response can never be hidden by a stale
+//     filter.
+//   - The active filter count is shown as a badge on the filter icon
+//     button in the header.
+//
 // History normalization:
 //   - When the conversation is sent to the API, assistant messages are
 //     normalized to a clean human-readable form: "answer" responses are
@@ -127,6 +143,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import {
   Alert,
+  Badge,
   Box,
   Button,
   Container,
@@ -152,6 +169,7 @@ import type { SelectChangeEvent } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
+import FilterListIcon from '@mui/icons-material/FilterList';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import SearchIcon from '@mui/icons-material/Search';
 import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
@@ -160,6 +178,7 @@ import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import ChatInput from '../components/chat/ChatInput';
 import ExportMenu from '../components/chat/ExportMenu';
+import FilterSidebar from '../components/chat/FilterSidebar';
 import {
   ComparePairRow,
   SingleMessageRow,
@@ -193,6 +212,15 @@ import {
   computePreferenceProfile,
   formatPreferenceBlock,
 } from '../utils/preferences';
+import {
+  DEFAULT_FILTERS,
+  computeConversationTurns,
+  computeVisibleTurnIds,
+  countActiveFilters,
+  isFiltersActive,
+  mapMessagesToTurns,
+} from '../utils/chatFilters';
+import type { ChatFilters } from '../utils/chatFilters';
 import {
   DEFAULT_COMPARE_MODEL_A,
   DEFAULT_COMPARE_MODEL_B,
@@ -234,6 +262,13 @@ function ChatPage() {
   const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(
     new Set(),
   );
+  // Filter sidebar state. Filters are purely visual and are reset on
+  // every new send so that a streaming response can never be hidden by
+  // a stale filter. Both values are ephemeral.
+  const [filters, setFilters] = useState<ChatFilters>(() => ({
+    ...DEFAULT_FILTERS,
+  }));
+  const [isFilterSidebarOpen, setIsFilterSidebarOpen] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Holds the AbortController for the currently running stream. Cleared
@@ -286,6 +321,9 @@ function ChatPage() {
     setDiffModePairs(new Set());
     setSelectionMode(false);
     setSelectedMessageIds(new Set());
+    // Filters are ephemeral as well; reset them and close the sidebar.
+    setFilters({ ...DEFAULT_FILTERS });
+    setIsFilterSidebarOpen(false);
     clearHistory();
     setIsClearDialogOpen(false);
   }, []);
@@ -326,6 +364,22 @@ function ChatPage() {
     () => formatPreferenceBlock(preferenceProfile),
     [preferenceProfile],
   );
+
+  // --- Filter sidebar handlers ------------------------------------------
+
+  const handleOpenFilters = useCallback((): void => {
+    setIsFilterSidebarOpen(true);
+  }, []);
+
+  const handleCloseFilters = useCallback((): void => {
+    setIsFilterSidebarOpen(false);
+  }, []);
+
+  const handleFiltersChange = useCallback((next: ChatFilters): void => {
+    setFilters(next);
+  }, []);
+
+  // --- End filter sidebar handlers --------------------------------------
 
   // Aborts the currently running stream (if any).
   const handleStop = useCallback((): void => {
@@ -433,6 +487,11 @@ function ChatPage() {
 
   const handleSend = useCallback(
     async (text: string): Promise<void> => {
+      // A new send starts a new turn. Reset the filters and close the
+      // sidebar so a stale filter can never hide the streaming reply.
+      setFilters({ ...DEFAULT_FILTERS });
+      setIsFilterSidebarOpen(false);
+
       const userMessage: UIMessage = {
         id: generateId(),
         role: 'user',
@@ -719,16 +778,82 @@ function ChatPage() {
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const isSearching = trimmedQuery.length > 0;
 
-  const visibleRows = useMemo(() => {
-    if (!trimmedQuery) {
-      return renderedRows;
+  // --- Filtering pipeline -----------------------------------------------
+  //
+  // The sidebar filters are applied to conversation turns, not to
+  // individual messages. This is what keeps a hidden turn's request
+  // and reply together: either both are visible or both are hidden.
+  //
+  // The pipeline is skipped entirely when no filter is active, which
+  // keeps the default rendering path identical to before.
+  const conversationTurns = useMemo(
+    () => computeConversationTurns(messages),
+    [messages],
+  );
+
+  const messageToTurnMap = useMemo(
+    () => mapMessagesToTurns(conversationTurns),
+    [conversationTurns],
+  );
+
+  const filtersActive = isFiltersActive(filters);
+  const activeFilterCount = countActiveFilters(filters);
+
+  const visibleTurnIds = useMemo<Set<string> | null>(() => {
+    if (!filtersActive) {
+      return null;
     }
-    return renderedRows.filter((row) =>
-      row.sides.some(({ message }) =>
-        message.content.toLowerCase().includes(trimmedQuery),
-      ),
-    );
-  }, [renderedRows, trimmedQuery]);
+    return computeVisibleTurnIds(conversationTurns, filters);
+  }, [conversationTurns, filters, filtersActive]);
+
+  const visibleMessageIds = useMemo<Set<string> | null>(() => {
+    if (!visibleTurnIds) {
+      return null;
+    }
+    const ids = new Set<string>();
+    for (const [messageId, turnId] of messageToTurnMap) {
+      if (visibleTurnIds.has(turnId)) {
+        ids.add(messageId);
+      }
+    }
+    return ids;
+  }, [messageToTurnMap, visibleTurnIds]);
+
+  // Model ids that actually appear in the current session; used to
+  // populate the model checkbox list in the sidebar.
+  const usedModels = useMemo<string[]>(() => {
+    const set = new Set<string>();
+    for (const message of messages) {
+      if (message.role === 'assistant' && message.modelId) {
+        set.add(message.modelId);
+      }
+    }
+    return Array.from(set);
+  }, [messages]);
+
+  const filterResultCount =
+    visibleTurnIds !== null
+      ? visibleTurnIds.size
+      : conversationTurns.length;
+
+  const visibleRows = useMemo(() => {
+    let rows = renderedRows;
+    if (visibleMessageIds !== null) {
+      rows = rows.filter((row) =>
+        row.sides.every((side) => visibleMessageIds.has(side.message.id)),
+      );
+    }
+    if (trimmedQuery) {
+      rows = rows.filter((row) =>
+        row.sides.some(({ message }) =>
+          message.content.toLowerCase().includes(trimmedQuery),
+        ),
+      );
+    }
+    return rows;
+  }, [renderedRows, trimmedQuery, visibleMessageIds]);
+
+  // --- End filtering pipeline -------------------------------------------
 
   const handleCompareModeChange = useCallback(
     (_event: ChangeEvent<HTMLInputElement>, checked: boolean): void => {
@@ -828,6 +953,21 @@ function ChatPage() {
             }}
             sx={{ minWidth: 220 }}
           />
+
+          <Tooltip title="Filters">
+            <span>
+              <Badge badgeContent={activeFilterCount} color="primary">
+                <IconButton
+                  size="small"
+                  onClick={handleOpenFilters}
+                  aria-label="Open filters"
+                  disabled={isStreaming}
+                >
+                  <FilterListIcon fontSize="small" />
+                </IconButton>
+              </Badge>
+            </span>
+          </Tooltip>
 
           {planIds.length > 0 ? (
             <Button
@@ -1024,7 +1164,7 @@ function ChatPage() {
             }}
           >
             <Typography variant="body1" color="text.secondary">
-              No messages match your search.
+              No messages match your search or filters.
             </Typography>
           </Box>
         ) : (
@@ -1103,6 +1243,16 @@ function ChatPage() {
       ) : (
         <ChatInput onSend={handleSend} disabled={isStreaming} />
       )}
+
+      <FilterSidebar
+        open={isFilterSidebarOpen}
+        onClose={handleCloseFilters}
+        filters={filters}
+        onChange={handleFiltersChange}
+        availableModels={usedModels}
+        resultCount={filterResultCount}
+        totalCount={conversationTurns.length}
+      />
 
       <ErrorSnackbar
         open={errorMessage.length > 0}
