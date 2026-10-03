@@ -64,11 +64,26 @@
 //     'saved' = thumbs up, 'dismissed' = thumbs down.
 //
 // Stage 10 (Export to working artifacts):
-//   - ExportMenu (in its new selection-mode variant) offers six
-//     exports: session as Markdown, session as JSON, and last plan as
-//     README.md, schema.sql, openapi.yaml, and a Mermaid diagram.
+//   - ExportMenu offers six exports: session as Markdown, session as
+//     JSON, and last plan as README.md, schema.sql, openapi.yaml, and a
+//     Mermaid diagram.
 //   - All formatting logic lives in utils/exportFormats.ts (pure) and
 //     the file-writing logic lives in utils/fileExport.ts.
+//
+// Session import:
+//   - A dedicated ImportMenu in the header exposes two import entries
+//     (JSON, MD). The parsers live in utils/importFormats.ts (pure)
+//     and the file-reading logic lives in utils/fileImport.ts.
+//   - JSON import is lossless: the full UIMessage[] is restored,
+//     including metrics, feedback, modelId and comparePairId.
+//   - Markdown import is lossy: only the role and the text content are
+//     recovered. Structured plan cards, metrics, compare pairs and
+//     model labels are not restored.
+//   - Import always REPLACES the current session. When the current
+//     session is non-empty, a confirmation dialog is shown first. The
+//     restored array is picked up by the existing auto-save effect and
+//     written to sessionStorage under the same key; no new storage key
+//     is introduced.
 //
 // Stage 11 (UX infrastructure, layout integration):
 //   - The app shell (App.tsx) renders a GlobalNavBar above the routed
@@ -126,6 +141,12 @@
 //     the session. Each rendered message is wrapped in a Box with
 //     "flexShrink: 0" (inside SingleMessageRow / ComparePairRow).
 //
+// Voice dictation:
+//   - ChatInput owns the microphone UX. Speech recognition errors
+//     (permission denied, network failure) are forwarded up via the
+//     onError prop and rendered in the existing ErrorSnackbar through
+//     setErrorMessage.
+//
 // MUI v9 notes:
 //   - TextField no longer accepts the legacy "inputProps" / "InputProps"
 //     props; they were unified into a single "slotProps" object with
@@ -179,6 +200,7 @@ import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import ChatInput from '../components/chat/ChatInput';
 import ExportMenu from '../components/chat/ExportMenu';
 import FilterSidebar from '../components/chat/FilterSidebar';
+import ImportMenu from '../components/chat/ImportMenu';
 import {
   ComparePairRow,
   SingleMessageRow,
@@ -221,6 +243,7 @@ import {
   mapMessagesToTurns,
 } from '../utils/chatFilters';
 import type { ChatFilters } from '../utils/chatFilters';
+import type { ImportResult } from '../utils/importFormats';
 import {
   DEFAULT_COMPARE_MODEL_A,
   DEFAULT_COMPARE_MODEL_B,
@@ -269,6 +292,12 @@ function ChatPage() {
     ...DEFAULT_FILTERS,
   }));
   const [isFilterSidebarOpen, setIsFilterSidebarOpen] = useState(false);
+  // Import staging. When the user picks a session file and the current
+  // chat is non-empty, the parsed ImportResult is stored here and a
+  // confirmation dialog is shown. On confirm the staged result is
+  // applied; on cancel it is dropped. When the current chat is empty,
+  // the import is applied immediately and this state stays null.
+  const [pendingImport, setPendingImport] = useState<ImportResult | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // Holds the AbortController for the currently running stream. Cleared
@@ -484,6 +513,63 @@ function ChatPage() {
   );
 
   // --- End selection mode handlers --------------------------------------
+
+  // --- Import handlers --------------------------------------------------
+
+  // Applies a parsed session to the current state. Used both for the
+  // "session was empty, import immediately" path and for the "user
+  // confirmed the replace dialog" path. The auto-save effect persists
+  // the new message array to sessionStorage under the existing key; no
+  // new storage key is introduced.
+  const applyImportedSession = useCallback((result: ImportResult): void => {
+    setMessages(result.messages);
+    setExpandedIds(new Set());
+    setSearchQuery('');
+    setDiffModePairs(new Set());
+    setSelectionMode(false);
+    setSelectedMessageIds(new Set());
+    setFilters({ ...DEFAULT_FILTERS });
+    setIsFilterSidebarOpen(false);
+    // Sync the model selector to the first assistant model found in the
+    // imported session so that follow-up requests stay on a model the
+    // session already used. When the imported session has no assistant
+    // modelId, the current selection is left untouched.
+    const restoredModel = result.messages.find(
+      (m) => m.role === 'assistant' && m.modelId,
+    )?.modelId;
+    if (restoredModel) {
+      setSelectedModel(restoredModel);
+    }
+  }, []);
+
+  // Entry point invoked by ImportMenu when a file was successfully
+  // parsed. When the current session is empty the import is applied
+  // immediately; otherwise the result is staged behind a confirmation
+  // dialog so the user cannot accidentally lose an in-progress session.
+  const handleImport = useCallback(
+    (result: ImportResult): void => {
+      if (messages.length === 0) {
+        applyImportedSession(result);
+        return;
+      }
+      setPendingImport(result);
+    },
+    [messages.length, applyImportedSession],
+  );
+
+  const handleConfirmImport = useCallback((): void => {
+    if (!pendingImport) {
+      return;
+    }
+    applyImportedSession(pendingImport);
+    setPendingImport(null);
+  }, [pendingImport, applyImportedSession]);
+
+  const handleCancelImport = useCallback((): void => {
+    setPendingImport(null);
+  }, []);
+
+  // --- End import handlers ----------------------------------------------
 
   const handleSend = useCallback(
     async (text: string): Promise<void> => {
@@ -904,6 +990,12 @@ function ChatPage() {
 
   const canClearHistory = messages.length > 0 && !isStreaming;
 
+  // Derived values for the import confirmation dialog. When
+  // pendingImport is null the dialog is not rendered, so these values
+  // are only used for display and never trigger a stale-render issue.
+  const pendingImportCount = pendingImport?.messages.length ?? 0;
+  const pendingImportIsMarkdown = pendingImport?.fidelity === 'markdown';
+
   return (
     <Container
       maxWidth="md"
@@ -1079,6 +1171,12 @@ function ChatPage() {
             </span>
           </Tooltip>
 
+          <ImportMenu
+            disabled={isStreaming}
+            onImport={handleImport}
+            onImportError={setErrorMessage}
+          />
+
           <Tooltip title="System prompt">
             <span>
               <IconButton
@@ -1241,7 +1339,11 @@ function ChatPage() {
           />
         </Box>
       ) : (
-        <ChatInput onSend={handleSend} disabled={isStreaming} />
+        <ChatInput
+          onSend={handleSend}
+          disabled={isStreaming}
+          onError={setErrorMessage}
+        />
       )}
 
       <FilterSidebar
@@ -1284,6 +1386,39 @@ function ChatPage() {
             autoFocus
           >
             Clear
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={pendingImport !== null}
+        onClose={handleCancelImport}
+        aria-labelledby="import-replace-dialog-title"
+        aria-describedby="import-replace-dialog-description"
+      >
+        <DialogTitle id="import-replace-dialog-title">
+          Replace current session?
+        </DialogTitle>
+        <DialogContent>
+          <DialogContentText id="import-replace-dialog-description">
+            This will replace all messages currently in this browser tab
+            with {pendingImportCount} imported message
+            {pendingImportCount === 1 ? '' : 's'}.
+            {pendingImportIsMarkdown
+              ? ' Markdown import restores text context only; structured plan cards, metrics and compare pairs are not restored.'
+              : ''}
+            {' '}The action cannot be undone.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleCancelImport}>Cancel</Button>
+          <Button
+            onClick={handleConfirmImport}
+            color="primary"
+            variant="contained"
+            autoFocus
+          >
+            Replace
           </Button>
         </DialogActions>
       </Dialog>

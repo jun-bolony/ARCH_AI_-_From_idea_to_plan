@@ -1,5 +1,6 @@
 // Export menu for the chat session (Stage 10: export to working
-// artifacts; extended with a selection-mode variant).
+// artifacts; extended with a selection-mode variant; extended again
+// with session import).
 //
 // Renders the export dropdown. Two rendering variants are supported:
 //
@@ -22,17 +23,31 @@
 //   - Last plan as openapi.yaml
 //   - Last plan as Mermaid diagram (architecture.mmd)
 //
+// Import (only in variant="icon"):
+//   Two import entries are appended below a Divider:
+//     - Import session (.json)  -> lossless backup restore
+//     - Import session (.md)    -> lossy, context-only restore
+//   The import section is intentionally hidden in variant="button"
+//   (selection mode), because import is not meaningful in that context.
+//
 // The menu trigger is disabled while a response is streaming or when the
 // messages array is empty. Plan-specific options are disabled when no
 // successfully parsed plan exists inside the provided messages array.
 //
 // After a successful export the optional onAfterExport callback is
 // invoked, which ChatPage uses to leave selection mode.
+//
+// Import errors are surfaced through the optional onImportError
+// callback, which ChatPage forwards to the existing ErrorSnackbar.
+// Unlike export errors (which are logged and silenced), an import
+// error is a user-visible failure: the user must know that the file
+// they chose was not loaded.
 
 import { useState } from 'react';
 import type { MouseEvent } from 'react';
 import {
   Button,
+  Divider,
   IconButton,
   ListItemIcon,
   ListItemText,
@@ -46,8 +61,10 @@ import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import DataObjectOutlinedIcon from '@mui/icons-material/DataObjectOutlined';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
+import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined';
 import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
 import { saveTextFile } from '../../utils/fileExport';
+import { openTextFile } from '../../utils/fileImport';
 import {
   findLastPlan,
   planToMermaid,
@@ -57,6 +74,11 @@ import {
   sessionToJson,
   sessionToMarkdown,
 } from '../../utils/exportFormats';
+import {
+  parseSessionJson,
+  parseSessionMarkdown,
+} from '../../utils/importFormats';
+import type { ImportResult } from '../../utils/importFormats';
 import type { UIMessage } from '../../types/chat';
 
 interface ExportMenuProps {
@@ -64,6 +86,15 @@ interface ExportMenuProps {
   disabled?: boolean;
   onAfterExport?: () => void;
   variant?: 'icon' | 'button';
+  // Import callback. Only invoked with a successfully parsed session.
+  // ChatPage uses it to either apply the import immediately (when the
+  // current session is empty) or stage it behind a confirmation
+  // dialog (when the current session has messages).
+  onImport?: (result: ImportResult) => void;
+  // Import error callback. Invoked when the selected file cannot be
+  // read or cannot be parsed. ChatPage forwards it to setErrorMessage
+  // so the failure is visible to the user.
+  onImportError?: (message: string) => void;
 }
 
 export default function ExportMenu({
@@ -71,6 +102,8 @@ export default function ExportMenu({
   disabled,
   onAfterExport,
   variant = 'icon',
+  onImport,
+  onImportError,
 }: ExportMenuProps) {
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const open = Boolean(anchorEl);
@@ -148,7 +181,63 @@ export default function ExportMenu({
     triggerExport('architecture.mmd', planToMermaid(lastPlan), 'text/plain');
   };
 
+  // Import handlers. They always close the menu first, then drive the
+  // native picker. Cancellation is a silent no-op (openTextFile
+  // resolves to null). Parse failures are forwarded through
+  // onImportError so the user sees a snackbar.
+  const handleImportJson = async (): Promise<void> => {
+    handleClose();
+    try {
+      const picked = await openTextFile('.json,application/json', [
+        {
+          description: 'JSON session backup',
+          accept: { 'application/json': ['.json'] },
+        },
+      ]);
+      if (!picked) {
+        return;
+      }
+      const result = parseSessionJson(picked.text);
+      if (!result) {
+        onImportError?.('Failed to parse the selected JSON session file.');
+        return;
+      }
+      onImport?.(result);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('[Import Error]', err);
+      onImportError?.('Failed to read the selected file.');
+    }
+  };
+
+  const handleImportMarkdown = async (): Promise<void> => {
+    handleClose();
+    try {
+      const picked = await openTextFile('.md,text/markdown', [
+        {
+          description: 'Markdown session export',
+          accept: { 'text/markdown': ['.md'] },
+        },
+      ]);
+      if (!picked) {
+        return;
+      }
+      const result = parseSessionMarkdown(picked.text);
+      if (!result) {
+        onImportError?.('Failed to parse the selected Markdown session file.');
+        return;
+      }
+      onImport?.(result);
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('[Import Error]', err);
+      onImportError?.('Failed to read the selected file.');
+    }
+  };
+
   const triggerDisabled = disabled || !hasMessages;
+
+  const showImportSection = variant === 'icon' && Boolean(onImport);
 
   return (
     <>
@@ -219,6 +308,25 @@ export default function ExportMenu({
           </ListItemIcon>
           <ListItemText>Last plan as Mermaid diagram</ListItemText>
         </MenuItem>
+        {showImportSection ? (
+          <Divider component="li" />
+        ) : null}
+        {showImportSection ? (
+          <MenuItem onClick={handleImportJson}>
+            <ListItemIcon>
+              <FileUploadOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>Import session (.json)</ListItemText>
+          </MenuItem>
+        ) : null}
+        {showImportSection ? (
+          <MenuItem onClick={handleImportMarkdown}>
+            <ListItemIcon>
+              <FileUploadOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>Import session (.md)</ListItemText>
+          </MenuItem>
+        ) : null}
       </Menu>
     </>
   );

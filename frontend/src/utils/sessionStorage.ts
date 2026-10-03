@@ -8,14 +8,20 @@
 // All storage access is wrapped in try/catch because sessionStorage may be
 // unavailable (private mode, disabled storage, quota exceeded). Persistence
 // is a convenience feature, so failures are silently ignored.
+//
+// isUIMessage is exported because utils/importFormats.ts reuses it as the
+// canonical validator for session files loaded from disk. Keeping the
+// validator in one place guarantees that the JSON import path and the
+// sessionStorage restore path accept exactly the same shape.
 
 import type { UIMessage } from '../types/chat';
 
 const STORAGE_KEY = 'ai-chat-history';
 
-// Validates that a value loaded from sessionStorage has the shape of a
-// UIMessage. Corrupted or partially-written entries are discarded.
-function isUIMessage(value: unknown): value is UIMessage {
+// Validates that a value loaded from sessionStorage (or from a JSON
+// session backup) has the shape of a UIMessage. Corrupted or
+// partially-written entries are discarded.
+export function isUIMessage(value: unknown): value is UIMessage {
   if (typeof value !== 'object' || value === null) {
     return false;
   }
