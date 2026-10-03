@@ -3,6 +3,7 @@
 // In production the base URL is taken from VITE_API_URL.
 
 import type { ChatApiMessage, ChatRequest, TokenUsage } from '../types/chat';
+import { formatErrorMessage } from '../utils/errorMessages';
 
 const RAW_BASE_URL: string = import.meta.env.VITE_API_URL || '';
 const BASE_URL: string = RAW_BASE_URL.replace(/\/+$/, '');
@@ -56,10 +57,40 @@ function parseUsagePayload(value: unknown): TokenUsage | null {
   };
 }
 
+// Reads the Retry-After header value (delay-seconds form) into a number.
+// Returns undefined when the header is missing, empty, or non-numeric.
+function parseRetryAfterHeader(value: string | null): number | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return seconds;
+  }
+  return undefined;
+}
+
+// Maps a raw HTTP status from our own backend (rate limiter, body-parser,
+// or the generic error handler) to the same code taxonomy used by the SSE
+// error payload, so both paths can flow through formatErrorMessage().
+function mapHttpStatusToCode(status: number): string {
+  switch (status) {
+    case 400:
+    case 413:
+      return 'BAD_REQUEST';
+    case 429:
+      return 'RATE_LIMITED';
+    default:
+      return 'UNKNOWN';
+  }
+}
+
 // Sends messages to POST /api/chat and consumes the SSE stream.
 // Each SSE line looks like: data: {"content":"..."}\n\n
 // A single usage line may arrive before termination:
 //   data: {"usage":{"promptTokens":N,"completionTokens":M,"totalTokens":K}}\n\n
+// An error line may arrive at any time and now carries a stable code:
+//   data: {"error":"...","code":"RATE_LIMITED","retryAfterSec":N}\n\n
 // Stream termination marker: data: [DONE]\n\n
 export async function streamChat(options: StreamChatOptions): Promise<void> {
   const { messages, model, onChunk, onUsage, onDone, onError, signal } = options;
@@ -89,34 +120,44 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
     if (isAbortError(err)) {
       return;
     }
-    const message = err instanceof Error ? err.message : 'Network error';
+    const rawMessage = err instanceof Error ? err.message : 'Network error';
+    const message = formatErrorMessage({
+      code: 'NETWORK_ERROR',
+      rawMessage,
+    });
+    console.error(`[Chat] NETWORK_ERROR: ${rawMessage}`);
     onError?.(message);
     throw err;
   }
 
   if (!response.ok) {
-    // v0.12.3: rate limiters respond with 429 and may set a Retry-After
-    // header (both express-rate-limit and our minInterval middleware do).
-    // Surface a concrete cooldown window instead of a generic message so
-    // the user understands what is happening and when to retry.
-    if (response.status === 429) {
-      const retryAfter = response.headers.get('Retry-After');
-      const message = retryAfter
-        ? `Too many requests. Retry in ${retryAfter}s.`
-        : 'Too many requests. Please slow down.';
-      onError?.(message);
-      throw new Error(message);
-    }
+    // Non-OK responses come from our own middleware chain (rate limiter,
+    // body-parser, generic error handler). They carry a machine-readable
+    // "code" field whenever the backend is on a recent build; older
+    // builds simply omit it and the HTTP status is used instead.
+    const retryAfterSec = parseRetryAfterHeader(
+      response.headers.get('Retry-After')
+    );
+    let code = mapHttpStatusToCode(response.status);
+    let rawMessage = `Request failed with status ${response.status}`;
 
-    let message = `Request failed with status ${response.status}`;
     try {
-      const data = (await response.json()) as { message?: string };
+      const data = (await response.json()) as {
+        message?: string;
+        code?: string;
+      };
       if (data && typeof data.message === 'string' && data.message.length > 0) {
-        message = data.message;
+        rawMessage = data.message;
+      }
+      if (data && typeof data.code === 'string' && data.code.length > 0) {
+        code = data.code;
       }
     } catch {
-      // Response body is not JSON; keep the default message.
+      // Response body is not JSON; keep the defaults.
     }
+
+    const message = formatErrorMessage({ code, rawMessage, retryAfterSec });
+    console.error(`[Chat] ${code}: ${rawMessage}`);
     onError?.(message);
     throw new Error(message);
   }
@@ -166,11 +207,28 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
           const parsed = JSON.parse(payload) as {
             content?: string;
             error?: string;
+            code?: string;
+            retryAfterSec?: number;
             usage?: unknown;
           };
 
           if (typeof parsed.error === 'string' && parsed.error.length > 0) {
-            onError?.(parsed.error);
+            // The backend now sends a machine-readable code alongside
+            // the raw upstream message. When the code is missing (older
+            // backend), fall back to UNKNOWN and surface the raw text.
+            const code =
+              typeof parsed.code === 'string' ? parsed.code : 'UNKNOWN';
+            const retryAfterSec =
+              typeof parsed.retryAfterSec === 'number'
+                ? parsed.retryAfterSec
+                : undefined;
+            const message = formatErrorMessage({
+              code,
+              rawMessage: parsed.error,
+              retryAfterSec,
+            });
+            console.error(`[Chat] ${code}: ${parsed.error}`);
+            onError?.(message);
             return;
           }
 

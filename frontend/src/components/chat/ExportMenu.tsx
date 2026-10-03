@@ -1,6 +1,6 @@
 // Export menu for the chat session (Stage 10: export to working
 // artifacts; extended with a selection-mode variant; extended again
-// with session import).
+// with session import; extended with a success callback).
 //
 // Renders the export dropdown. Two rendering variants are supported:
 //
@@ -35,7 +35,17 @@
 // successfully parsed plan exists inside the provided messages array.
 //
 // After a successful export the optional onAfterExport callback is
-// invoked, which ChatPage uses to leave selection mode.
+// invoked, which ChatPage uses to leave selection mode. It is called
+// synchronously (as before), so the UI leaves selection mode as soon as
+// the user picks an export option - it does not wait for the native
+// save dialog.
+//
+// After the file has actually been saved, the optional onExported
+// callback is invoked with the name of the file that was written. This
+// is the user-chosen name in the File System Access path and the
+// proposed name in the Blob fallback path. It is NOT invoked when the
+// user cancels the picker (saveTextFile resolves to null in that case).
+// ChatPage uses this to display a success snackbar.
 //
 // Import errors are surfaced through the optional onImportError
 // callback, which ChatPage forwards to the existing ErrorSnackbar.
@@ -86,6 +96,10 @@ interface ExportMenuProps {
   disabled?: boolean;
   onAfterExport?: () => void;
   variant?: 'icon' | 'button';
+  // Success notification callback. Invoked with the name of the file
+  // that was actually saved. Not invoked when the user cancels the
+  // native save dialog.
+  onExported?: (filename: string) => void;
   // Import callback. Only invoked with a successfully parsed session.
   // ChatPage uses it to either apply the import immediately (when the
   // current session is empty) or stage it behind a confirmation
@@ -102,6 +116,7 @@ export default function ExportMenu({
   disabled,
   onAfterExport,
   variant = 'icon',
+  onExported,
   onImport,
   onImportError,
 }: ExportMenuProps) {
@@ -121,7 +136,14 @@ export default function ExportMenu({
   const hasPlan = lastPlan !== null;
 
   // Closes the menu, hands the content over to saveTextFile, then
-  // notifies the caller (used by ChatPage to leave selection mode).
+  // notifies the caller.
+  //
+  // onAfterExport is invoked synchronously, exactly as before: the user
+  // already committed to an export when they picked the menu item, so
+  // leaving selection mode should not wait for the native save dialog.
+  //
+  // onExported is invoked from the resolved promise, and only when the
+  // save actually succeeded (saveTextFile resolves to null on cancel).
   // Errors are logged but never surfaced through the chat's
   // ErrorSnackbar, because a failed export is not a chat failure.
   const triggerExport = (
@@ -130,10 +152,16 @@ export default function ExportMenu({
     mimeType: string,
   ): void => {
     handleClose();
-    void saveTextFile(filename, content, mimeType).catch((err) => {
-      // eslint-disable-next-line no-console
-      console.error('[Export Error]', err);
-    });
+    void saveTextFile(filename, content, mimeType)
+      .then((savedName) => {
+        if (savedName) {
+          onExported?.(savedName);
+        }
+      })
+      .catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error('[Export Error]', err);
+      });
     onAfterExport?.();
   };
 

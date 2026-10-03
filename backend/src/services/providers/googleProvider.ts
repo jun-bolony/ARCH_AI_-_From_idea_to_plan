@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { getProviderByName } from '../../config/aiProviders';
+import { classifyUpstreamError } from '../../utils/aiError';
 import type { ChatMessage, StreamChunk, TokenUsage } from '../../types/chat';
 
 const config = getProviderByName('google');
@@ -258,8 +259,6 @@ export async function* streamChatCompletion(
 ): AsyncGenerator<StreamChunk> {
   const { systemInstruction, contents } = toGeminiContents(messages);
 
-  let lastError: Error | undefined;
-
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     if (signal?.aborted) {
       throw new Error('Request aborted');
@@ -331,13 +330,14 @@ export async function* streamChatCompletion(
         return;
       }
 
-      lastError =
-        error instanceof Error ? error : new Error('Unknown AI service error');
-
       const canRetry =
         !hasYielded && isRetryableError(error) && attempt < MAX_RETRIES;
       if (!canRetry) {
-        throw new Error(`Google AI service error: ${lastError.message}`);
+        // Classify the terminal failure so the chat controller can
+        // forward a stable machine-readable code (RATE_LIMITED,
+        // INVALID_API_KEY, MODEL_NOT_FOUND, ...) instead of a raw
+        // upstream string. Retry policy above is unchanged.
+        throw classifyUpstreamError(error, 'Google');
       }
 
       await sleep(BASE_RETRY_DELAY_MS, signal);

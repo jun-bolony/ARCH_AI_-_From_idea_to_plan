@@ -147,6 +147,15 @@
 //     onError prop and rendered in the existing ErrorSnackbar through
 //     setErrorMessage.
 //
+// Success notifications:
+//   - A separate SuccessSnackbar mirrors the error surface. Two flows
+//     feed it: a successful file export (filename reported by
+//     saveTextFile, including a user-chosen name) and a successful
+//     session import (with the count of restored messages).
+//   - The success message is a plain string held in local state. It is
+//     not persisted and not derived from UIMessage, so it has no
+//     interaction with the Zero Server Storage policy.
+//
 // MUI v9 notes:
 //   - TextField no longer accepts the legacy "inputProps" / "InputProps"
 //     props; they were unified into a single "slotProps" object with
@@ -209,6 +218,7 @@ import SessionDashboard from '../components/chat/SessionDashboard';
 import type { SessionStats } from '../components/chat/SessionDashboard';
 import SystemPromptViewer from '../components/chat/SystemPromptViewer';
 import ErrorSnackbar from '../components/common/ErrorSnackbar';
+import SuccessSnackbar from '../components/common/SuccessSnackbar';
 import { streamChat } from '../services/api';
 import { AVAILABLE_MODELS } from '../types/chat';
 import type {
@@ -257,6 +267,10 @@ function ChatPage() {
   const [messages, setMessages] = useState<UIMessage[]>(() => loadHistory());
   const [isStreaming, setIsStreaming] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  // Success notification. Feeds SuccessSnackbar. Two producers:
+  //   - handleExported: set after saveTextFile resolves with a name.
+  //   - applyImportedSession: set with the count of restored messages.
+  const [successMessage, setSuccessMessage] = useState('');
   const [selectedModel, setSelectedModel] = useState<string>(
     AVAILABLE_MODELS[0].value,
   );
@@ -514,6 +528,18 @@ function ChatPage() {
 
   // --- End selection mode handlers --------------------------------------
 
+  // --- Export success handler -------------------------------------------
+
+  // Called by ExportMenu after saveTextFile resolves with a saved file
+  // name. The name is the user-chosen one when the File System Access
+  // API is used, and the proposed one when the Blob fallback is used.
+  // Not called on cancel (saveTextFile resolves to null in that case).
+  const handleExported = useCallback((filename: string): void => {
+    setSuccessMessage(`Saved as "${filename}".`);
+  }, []);
+
+  // --- End export success handler ---------------------------------------
+
   // --- Import handlers --------------------------------------------------
 
   // Applies a parsed session to the current state. Used both for the
@@ -521,6 +547,9 @@ function ChatPage() {
   // confirmed the replace dialog" path. The auto-save effect persists
   // the new message array to sessionStorage under the existing key; no
   // new storage key is introduced.
+  //
+  // A success notification with the count of restored messages is set
+  // here so that both import paths surface the same confirmation.
   const applyImportedSession = useCallback((result: ImportResult): void => {
     setMessages(result.messages);
     setExpandedIds(new Set());
@@ -540,6 +569,13 @@ function ChatPage() {
     if (restoredModel) {
       setSelectedModel(restoredModel);
     }
+    // Success notification. The count reflects every UIMessage that was
+    // restored (both user turns and assistant responses). Grammar is
+    // adjusted for the singular case.
+    const importedCount = result.messages.length;
+    setSuccessMessage(
+      `Imported ${importedCount} message${importedCount === 1 ? '' : 's'}.`,
+    );
   }, []);
 
   // Entry point invoked by ImportMenu when a file was successfully
@@ -1335,6 +1371,7 @@ function ChatPage() {
           <ExportMenu
             messages={selectedMessages}
             onAfterExport={handleExitSelectionMode}
+            onExported={handleExported}
             variant="button"
           />
         </Box>
@@ -1360,6 +1397,12 @@ function ChatPage() {
         open={errorMessage.length > 0}
         message={errorMessage}
         onClose={() => setErrorMessage('')}
+      />
+
+      <SuccessSnackbar
+        open={successMessage.length > 0}
+        message={successMessage}
+        onClose={() => setSuccessMessage('')}
       />
 
       <Dialog

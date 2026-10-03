@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { streamChatCompletion } from '../services/aiService';
 import { asyncHandler } from '../utils/asyncHandler';
+import { AIProviderError, classifyUpstreamError } from '../utils/aiError';
 import type { ChatRequest } from '../types/chat';
 
 export const chat = asyncHandler(async (req: Request, res: Response) => {
@@ -53,14 +54,38 @@ export const chat = asyncHandler(async (req: Request, res: Response) => {
       res.end();
     }
   } catch (error) {
-    // An intentional client-triggered abort is not an error condition.
-    // Everything else is logged and reported to the still-connected client.
-    if (!abortController.signal.aborted) {
-      console.error('[Chat Error]', error);
+    // Order of checks matters.
+    //
+    // 1. An intentional client-triggered abort is NOT an error. On
+    //    abort the provider throws a generic "Request aborted" Error,
+    //    which would otherwise be classified as UNKNOWN and could be
+    //    forwarded to the client, making Stop look like a failure.
+    //    Bail out before touching the classifier.
+    // 2. Otherwise the terminal error is either already a typed
+    //    AIProviderError (the usual case: it came from a provider or
+    //    from getProviderForModel) or a raw error we classify here as
+    //    a defensive fallback.
+    // 3. Only then serialize the SSE error payload - and only if the
+    //    client is still connected.
+    if (abortController.signal.aborted) {
+      return;
     }
 
+    const aiErr =
+      error instanceof AIProviderError
+        ? error
+        : classifyUpstreamError(error, 'Upstream');
+
+    console.error(`[Chat Error] ${aiErr.code}: ${aiErr.message}`);
+
     if (!clientDisconnected && !res.writableEnded) {
-      res.write(`data: ${JSON.stringify({ error: 'AI service error' })}\n\n`);
+      res.write(
+        `data: ${JSON.stringify({
+          error: aiErr.message,
+          code: aiErr.code,
+          retryAfterSec: aiErr.retryAfterSec,
+        })}\n\n`
+      );
       res.end();
     }
   }

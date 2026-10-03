@@ -1,5 +1,6 @@
 import OpenAI from 'openai';
 import type { ProviderConfig } from '../../config/aiProviders';
+import { classifyUpstreamError } from '../../utils/aiError';
 import type { ChatMessage, StreamChunk, TokenUsage } from '../../types/chat';
 
 // Universal provider for every OpenAI SDK-compatible upstream.
@@ -170,7 +171,6 @@ export async function* streamChatCompletion(
   signal?: AbortSignal
 ): AsyncGenerator<StreamChunk> {
   const client = getClient(config);
-  let lastError: Error | undefined;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     if (signal?.aborted) {
@@ -263,9 +263,6 @@ export async function* streamChatCompletion(
         return;
       }
 
-      lastError =
-        error instanceof Error ? error : new Error('Unknown AI service error');
-
       // Do not retry once we have already streamed content to the
       // client: a second attempt would duplicate the prefix. This
       // situation is very unlikely for "json_validate_failed" (the
@@ -275,9 +272,10 @@ export async function* streamChatCompletion(
       const canRetry =
         !hasYielded && isRetryableError(error) && attempt < MAX_RETRIES;
       if (!canRetry) {
-        throw new Error(
-          `${config.name} AI service error: ${lastError.message}`
-        );
+        // Classify the terminal failure so the chat controller can
+        // forward a stable machine-readable code instead of a raw
+        // upstream string. Retry policy above is unchanged.
+        throw classifyUpstreamError(error, config.name);
       }
 
       await sleep(BASE_RETRY_DELAY_MS, signal);

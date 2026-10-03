@@ -13,6 +13,8 @@
 //                           single implementation in
 //                           openaiCompatibleProvider.ts.
 
+import { AIProviderError } from '../utils/aiError';
+
 export type ProviderSdk = 'google-native' | 'openai-compatible';
 
 export interface ProviderConfig {
@@ -72,8 +74,10 @@ export const providers: Record<string, ProviderConfig> = {
 };
 
 // Returns the provider configuration that supports the given model.
-// Throws a descriptive error when the model is unknown instead of
-// silently falling back to the default provider (which caused 404s).
+// Throws a typed AIProviderError (MODEL_NOT_FOUND) when the model is
+// unknown instead of silently falling back to the default provider
+// (which used to cause 404s). The typed code is forwarded by the chat
+// controller to the frontend so the user sees a friendly message.
 export function getProviderForModel(model: string): ProviderConfig {
   for (const provider of Object.values(providers)) {
     if (provider.models.includes(model)) {
@@ -85,8 +89,10 @@ export function getProviderForModel(model: string): ProviderConfig {
     .flatMap((provider) => provider.models)
     .join(', ');
 
-  throw new Error(
-    `Unsupported model: "${model}". Available models: ${availableModels}`
+  throw new AIProviderError(
+    'MODEL_NOT_FOUND',
+    `Unsupported model: "${model}". Available models: ${availableModels}`,
+    { statusCode: 404 }
   );
 }
 
