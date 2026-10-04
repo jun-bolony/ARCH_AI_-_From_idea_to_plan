@@ -18,157 +18,128 @@
 //
 // Stage 6 (Local persistence and privacy):
 //   - The chat history is persisted to sessionStorage under the key
-//     "ai-chat-history" and restored on mount. It is never sent to the
-//     server for storage.
-//   - A "Clear history" action wipes the session after confirmation.
-//   - An informational banner reminds the user that data is tab-local.
+//     "ai-chat-history" and restored on mount.
 //
 // Stage 7 (Transparency and prompt customization):
-//   - A "System Prompt" button opens a modal where the user can inspect,
-//     edit, and template the system prompt sent with every request.
-//   - The selected template id and the current prompt are persisted to
-//     localStorage via utils/promptStorage.ts. Clearing the chat history
-//     does NOT reset the prompt settings - they are separate concerns.
+//   - A "System Prompt" button opens a modal for inspecting, editing
+//     and templating the system prompt sent with every request.
 //
 // Stage 8 (Multi-LLM compare mode):
 //   - A "Compare" switch turns the single-model input into a pair of
 //     model selectors (Model A / Model B).
-//   - When compare mode is active, one user message triggers two
-//     PARALLEL requests to the existing POST /api/chat endpoint (one per
-//     selected model). Both responses stream into two assistant
-//     placeholders that share a comparePairId.
-//   - Paired responses are rendered side by side using SplitView.
-//   - The backend is not modified: the compare mode is a pure frontend
-//     fan-out of two independent SSE streams.
+//   - One user message triggers two PARALLEL requests to POST /api/chat.
 //
 // Stage 9 (Metrics and quality assessment):
 //   - Each assistant response is timed on the client.
-//   - Token usage is delivered by the backend as a final SSE chunk and
-//     attached to the message.
-//   - MessageMetricsBar renders latency, tokens, and a pair of thumbs
-//     up / thumbs down buttons below each finished response.
-//   - SessionDashboard renders aggregate stats above the feed:
-//     average latency, total tokens, and the liked / disliked tally.
+//   - Token usage is delivered as a final SSE chunk.
+//   - MessageMetricsBar renders latency, tokens, thumbs up / down, and
+//     the regenerate trigger.
+//   - SessionDashboard renders aggregate stats above the feed.
 //
 // Adaptive planning (preferences from feedback):
 //   - Thumbs up / thumbs down ratings feed a lightweight preference
-//     profile (utils/preferences.ts). Once the profile crosses a
-//     minimum-signal threshold, a compact directive block is appended
-//     to the system prompt of every subsequent request, nudging the
-//     model toward the style (typically detail level) the user has
-//     endorsed.
-//   - The block is never persisted: it is recomputed from UIMessage[]
-//     on every send, so Clear history and message deletion both reset
-//     it automatically.
-//   - The internal rating values are unchanged from Stage 9:
-//     'saved' = thumbs up, 'dismissed' = thumbs down.
+//     profile. Once it crosses a minimum-signal threshold, a compact
+//     directive block is appended to the system prompt of every
+//     subsequent request.
 //
 // Stage 10 (Export to working artifacts):
-//   - ExportMenu offers six exports: session as Markdown, session as
-//     JSON, and last plan as README.md, schema.sql, openapi.yaml, and a
-//     Mermaid diagram.
-//   - All formatting logic lives in utils/exportFormats.ts (pure) and
-//     the file-writing logic lives in utils/fileExport.ts.
+//   - ExportMenu offers session exports and last-plan exports. All
+//     formatting lives in utils/exportFormats.ts; file writing lives in
+//     utils/fileExport.ts.
 //
 // Session import:
-//   - A dedicated ImportMenu in the header exposes two import entries
-//     (JSON, MD). The parsers live in utils/importFormats.ts (pure)
-//     and the file-reading logic lives in utils/fileImport.ts.
-//   - JSON import is lossless: the full UIMessage[] is restored,
-//     including metrics, feedback, modelId and comparePairId.
-//   - Markdown import is lossy: only the role and the text content are
-//     recovered. Structured plan cards, metrics, compare pairs and
-//     model labels are not restored.
-//   - Import always REPLACES the current session. When the current
-//     session is non-empty, a confirmation dialog is shown first. The
-//     restored array is picked up by the existing auto-save effect and
-//     written to sessionStorage under the same key; no new storage key
-//     is introduced.
+//   - ImportMenu exposes JSON (lossless) and MD (lossy) imports. The
+//     parsers live in utils/importFormats.ts, the file reading in
+//     utils/fileImport.ts. Import always REPLACES the current session.
 //
 // Stage 11 (UX infrastructure, layout integration):
-//   - The app shell (App.tsx) renders a GlobalNavBar above the routed
-//     content; this page's Container uses height: '100%'.
+//   - App shell renders GlobalNavBar above routed content; this page's
+//     Container uses height: '100%'.
 //
 // Selection mode (per-message export):
 //   - Two entry points: the header Export button (pre-selects every
-//     message) and the small export trigger below each finished
-//     assistant response (pre-selects only that message).
-//   - While selection mode is active, ChatInput is replaced by a
-//     dedicated row containing a Back button (leaves the mode) and an
-//     Export button (the transformed Send button, which opens the
-//     ExportMenu dropdown).
-//   - Every message shows a circular checkbox on its left. Both user
-//     messages and assistant responses are selectable.
-//   - The ExportMenu dropdown receives only the currently selected
-//     messages; plan-specific options are enabled only when a plan is
-//     present among the selection.
-//   - After an export option is chosen, the app leaves selection mode
-//     automatically.
-//   - selectionMode / selectedMessageIds are ephemeral: they are NOT
-//     persisted to sessionStorage, and they are cleared on Clear
-//     history.
+//     message) and the per-message export trigger.
+//   - In selection mode ChatInput is replaced by a Back / Export pair.
+//   - selectionMode / selectedMessageIds are ephemeral.
 //
 // Filter sidebar:
-//   - A left-hand MUI Drawer exposes turn-level filters: feedback,
-//     model, mode (single / compare), token bounds, and message
-//     integrity.
-//   - Filtering is purely visual: hidden turns are removed from
-//     visibleRows but never from UIMessage[], sessionStorage, or the
-//     conversation sent to the API.
-//   - A turn is one user message plus all assistant replies that
-//     immediately follow it. Hiding a turn hides both the request
-//     and every reply that belongs to it.
-//   - On stream start the filters are reset and the sidebar is closed
-//     so that an in-flight response can never be hidden by a stale
-//     filter.
-//   - The active filter count is shown as a badge on the filter icon
-//     button in the header.
+//   - A left-hand MUI Drawer exposes turn-level filters. Filtering is
+//     purely visual: hidden turns are removed from visibleRows but
+//     never from UIMessage[] or sessionStorage.
 //
 // History normalization:
-//   - When the conversation is sent to the API, assistant messages are
-//     normalized to a clean human-readable form: "answer" responses are
-//     reduced to their "text" field, "plan" responses are rendered as a
-//     compact Markdown summary. The raw JSON is never replayed to the
-//     model.
+//   - Assistant messages are normalized to a clean human-readable form
+//     before being sent to the API. Raw JSON is never replayed.
 //
 // Parse cache:
 //   - parseProjectResponse is invoked at most once per (message id,
-//     message content) pair. The cache is pruned whenever a message is
-//     removed.
+//     message content) pair.
 //
 // Single-scroll feed:
-//   - The message feed (Paper) is the only vertical scroll container in
-//     the session. Each rendered message is wrapped in a Box with
-//     "flexShrink: 0" (inside SingleMessageRow / ComparePairRow).
+//   - The message feed (Paper) is the only vertical scroll container.
 //
 // Voice dictation:
-//   - ChatInput owns the microphone UX. Speech recognition errors
-//     (permission denied, network failure) are forwarded up via the
-//     onError prop and rendered in the existing ErrorSnackbar through
-//     setErrorMessage.
+//   - ChatInput owns the microphone UX; errors go through onError.
 //
 // Success notifications:
-//   - A separate SuccessSnackbar mirrors the error surface. Two flows
-//     feed it: a successful file export (filename reported by
-//     saveTextFile, including a user-chosen name) and a successful
-//     session import (with the count of restored messages).
-//   - The success message is a plain string held in local state. It is
-//     not persisted and not derived from UIMessage, so it has no
-//     interaction with the Zero Server Storage policy.
+//   - A SuccessSnackbar mirrors the error surface for exports/imports.
+//
+// Navigation rail (right-hand, DeepSeek-style):
+//   - ChatNavRail renders one marker per visible conversation turn
+//     (requests plus orphaned answers). The rail is a pure client-side
+//     navigation aid; active marker is derived from scroll position.
+//
+// Regenerate / retry / edit (post-Stage 15):
+//   - Regenerate: rendered under every finished assistant response in
+//     MessageMetricsBar. Clears the response content and re-streams in
+//     place, keeping the message id (and therefore the compare pairing
+//     and any expandedIds entry) stable. Disabled when the assistant
+//     has no paired user request.
+//   - Retry: rendered in the action row of an orphaned user message
+//     (a user with no assistant reply). Creates a fresh assistant
+//     placeholder after the user and streams into it.
+//   - Edit: rendered in the action row of every user message with
+//     content. Swaps the bubble for an inline editor; submitting
+//     replaces the paired assistant(s) with fresh streaming
+//     placeholders. Downstream messages are NOT removed: this project
+//     rebuilds context per-request and treats each turn as an
+//     independent artifact.
+//   - All three actions are disabled while any stream is active.
+//
+// Turn pairing source of truth:
+//   - The regenerate / retry / edit handlers need to know, for a given
+//     message, which turn it belongs to and which messages make up that
+//     turn. This is derived from the message list and the
+//     messageId -> turnId map produced by mapMessagesToTurns, rather
+//     than from the raw ConversationTurn objects. This keeps the page
+//     independent of the internal shape of ConversationTurn and only
+//     relies on two stable facts: the messages array itself, and the
+//     message-to-turn mapping.
+//
+// Retry and the timestamp guard (chatFilters.MAX_TURN_JOIN_GAP_MS):
+//   - chatFilters.ts refuses to join a user and an assistant into the
+//     same conversation turn unless their timestamps are within
+//     MAX_TURN_JOIN_GAP_MS (1000 ms) of each other. That guard is what
+//     makes orphaning irreversible in the default flow: a user that
+//     lost its reply long ago cannot silently re-adopt a later reply
+//     that belongs to a different turn.
+//   - Retry on an orphaned user is an EXPLICIT user action to re-pair
+//     that user with a fresh reply. To let the resulting pair be
+//     recognised as a normal, fully-formed turn (and not as two
+//     separate orphaned turns), handleRetryOrphanedUser refreshes the
+//     user's timestamp in the same synchronous block that creates the
+//     new assistant placeholder. The two messages then sit within a
+//     millisecond of each other, well inside the join window.
+//   - Edit already refreshes the user's timestamp, so it does not need
+//     a similar adjustment.
 //
 // MUI v9 notes:
-//   - TextField no longer accepts the legacy "inputProps" / "InputProps"
-//     props; they were unified into a single "slotProps" object with
-//     "htmlInput" and "input" slots respectively.
-//   - System layout props on Stack / Typography / Chip must be passed
-//     through "sx", not as direct props.
-//   - Switch's onChange is typed as
-//     (event: ChangeEvent<HTMLInputElement>, checked: boolean) => void.
+//   - TextField uses slotProps.htmlInput / slotProps.input.
+//   - System layout props go through sx.
+//   - Switch.onChange is typed as (ChangeEvent<HTMLInputElement>, boolean).
 //
 // React 19 note:
-//   - The global "JSX" namespace was removed from @types/react 19. Use
-//     explicitly imported types (ReactNode, ReactElement) instead of
-//     "JSX.Element".
+//   - The global "JSX" namespace is gone; use explicit ReactNode types.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import {
@@ -207,6 +178,7 @@ import TuneIcon from '@mui/icons-material/Tune';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import ChatInput from '../components/chat/ChatInput';
+import ChatNavRail from '../components/chat/ChatNavRail';
 import ExportMenu from '../components/chat/ExportMenu';
 import FilterSidebar from '../components/chat/FilterSidebar';
 import ImportMenu from '../components/chat/ImportMenu';
@@ -219,6 +191,7 @@ import type { SessionStats } from '../components/chat/SessionDashboard';
 import SystemPromptViewer from '../components/chat/SystemPromptViewer';
 import ErrorSnackbar from '../components/common/ErrorSnackbar';
 import SuccessSnackbar from '../components/common/SuccessSnackbar';
+import { useScrollSpy } from '../hooks/useScrollSpy';
 import { streamChat } from '../services/api';
 import { AVAILABLE_MODELS } from '../types/chat';
 import type {
@@ -229,6 +202,7 @@ import type {
   TokenUsage,
   UIMessage,
 } from '../types/chat';
+import { buildNavAnchors } from '../utils/chatNavigation';
 import { parseProjectResponse } from '../utils/parseProjectPlan';
 import {
   clearHistory,
@@ -263,6 +237,21 @@ import {
 } from './chatPageHelpers';
 import type { RenderedMessage, RenderRow } from './chatPageHelpers';
 
+// Per-turn pairing info used by the regenerate / retry / edit handlers.
+// Each message id (both user and assistant) maps to the turn it belongs
+// to, exposing the turn's user id (or null when the turn is an orphaned
+// answer) and the list of assistant ids in that turn (in feed order).
+//
+// The map is built from the messages array and the messageId -> turnId
+// map, NOT from the raw ConversationTurn objects. This keeps the page
+// independent of the internal shape of ConversationTurn from
+// chatFilters.ts: only two stable contracts are relied upon, namely the
+// messages array and the message-to-turn mapping.
+interface TurnInfo {
+  userId: string | null;
+  assistantIds: string[];
+}
+
 function ChatPage() {
   const [messages, setMessages] = useState<UIMessage[]>(() => loadHistory());
   const [isStreaming, setIsStreaming] = useState(false);
@@ -289,34 +278,23 @@ function ChatPage() {
   const [compareModelB, setCompareModelB] = useState<string>(
     DEFAULT_COMPARE_MODEL_B,
   );
-  // Per-pair diff mode. Keys are comparePairId values. The set lives
-  // only in memory and is intentionally not persisted.
+  // Per-pair diff mode. Keys are comparePairId values.
   const [diffModePairs, setDiffModePairs] = useState<Set<string>>(new Set());
-  // Selection mode (per-message export). Both flags are ephemeral and
-  // are intentionally not persisted: selection mode is a transient
-  // inspection / export state, not a user preference.
+  // Selection mode (per-message export).
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(
     new Set(),
   );
-  // Filter sidebar state. Filters are purely visual and are reset on
-  // every new send so that a streaming response can never be hidden by
-  // a stale filter. Both values are ephemeral.
+  // Filter sidebar state.
   const [filters, setFilters] = useState<ChatFilters>(() => ({
     ...DEFAULT_FILTERS,
   }));
   const [isFilterSidebarOpen, setIsFilterSidebarOpen] = useState(false);
-  // Import staging. When the user picks a session file and the current
-  // chat is non-empty, the parsed ImportResult is stored here and a
-  // confirmation dialog is shown. On confirm the staged result is
-  // applied; on cancel it is dropped. When the current chat is empty,
-  // the import is applied immediately and this state stays null.
+  // Import staging.
   const [pendingImport, setPendingImport] = useState<ImportResult | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Holds the AbortController for the currently running stream. Cleared
-  // in the finally block of handleSend so that a stale controller is
-  // never invoked by the Stop button.
+  // Holds the AbortController for the currently running stream.
   const abortControllerRef = useRef<AbortController | null>(null);
 
   // Per-message parse cache.
@@ -332,8 +310,7 @@ function ChatPage() {
   }, [messages]);
 
   // Persist the chat history to sessionStorage on every settled change.
-  // Persistence is skipped while a response is streaming so the
-  // incomplete assistant placeholder is never written to storage.
+  // Persistence is skipped while a response is streaming.
   useEffect(() => {
     if (!isStreaming) {
       saveHistory(messages);
@@ -359,12 +336,9 @@ function ChatPage() {
     setMessages([]);
     setExpandedIds(new Set());
     setSearchQuery('');
-    // Diff mode and selection mode are ephemeral; clearing the chat
-    // history also discards them.
     setDiffModePairs(new Set());
     setSelectionMode(false);
     setSelectedMessageIds(new Set());
-    // Filters are ephemeral as well; reset them and close the sidebar.
     setFilters({ ...DEFAULT_FILTERS });
     setIsFilterSidebarOpen(false);
     clearHistory();
@@ -392,12 +366,6 @@ function ChatPage() {
 
   // Adaptive planning: derive the preference profile from the current
   // messages and, if it is ready, format it as a short directive block.
-  // Both values are recomputed whenever the messages array changes; the
-  // block is null until the profile crosses its thresholds, so the very
-  // first requests are unaffected. The profile is never persisted: it
-  // is always derived from the in-memory message list, which keeps the
-  // Zero Server Storage policy intact and makes Clear history /
-  // deletion reset the personalization automatically.
   const preferenceProfile = useMemo(
     () => computePreferenceProfile(messages),
     [messages],
@@ -458,10 +426,7 @@ function ChatPage() {
     });
   }, []);
 
-  // Feedback handler: attaches or clears the per-message rating. The
-  // value is stored verbatim in UIMessage.feedback, which means it is
-  // persisted by the existing auto-save effect and immediately picked
-  // up by the preference profile on the next send.
+  // Feedback handler: attaches or clears the per-message rating.
   const handleMessageFeedback = useCallback(
     (id: string, feedback: MessageFeedback | undefined): void => {
       setMessages((prev) =>
@@ -473,9 +438,6 @@ function ChatPage() {
 
   // --- Selection mode handlers ------------------------------------------
 
-  // Enters selection mode with the given ids pre-selected. Used by both
-  // entry points: the header Export button (all ids) and the per-message
-  // export trigger (a single id).
   const handleEnterSelectionMode = useCallback(
     (preSelectedIds: string[]): void => {
       setSelectedMessageIds(new Set(preSelectedIds));
@@ -484,13 +446,11 @@ function ChatPage() {
     [],
   );
 
-  // Leaves selection mode and clears the selection.
   const handleExitSelectionMode = useCallback((): void => {
     setSelectionMode(false);
     setSelectedMessageIds(new Set());
   }, []);
 
-  // Toggles a single message in the current selection.
   const handleToggleSelected = useCallback((id: string): void => {
     setSelectedMessageIds((prev) => {
       const next = new Set(prev);
@@ -503,14 +463,10 @@ function ChatPage() {
     });
   }, []);
 
-  // Header Export trigger: enter selection mode with every message
-  // pre-selected.
   const handleMainExportClick = useCallback((): void => {
     handleEnterSelectionMode(messages.map((m) => m.id));
   }, [messages, handleEnterSelectionMode]);
 
-  // Per-message Export trigger: enter selection mode with only the
-  // target message pre-selected.
   const handleStartSelectionExport = useCallback(
     (id: string): void => {
       handleEnterSelectionMode([id]);
@@ -518,9 +474,6 @@ function ChatPage() {
     [handleEnterSelectionMode],
   );
 
-  // The messages that are currently selected, in their original order.
-  // Passed straight into ExportMenu, which handles both the session
-  // exports and the "last plan" exports.
   const selectedMessages = useMemo(
     () => messages.filter((m) => selectedMessageIds.has(m.id)),
     [messages, selectedMessageIds],
@@ -530,10 +483,6 @@ function ChatPage() {
 
   // --- Export success handler -------------------------------------------
 
-  // Called by ExportMenu after saveTextFile resolves with a saved file
-  // name. The name is the user-chosen one when the File System Access
-  // API is used, and the proposed one when the Blob fallback is used.
-  // Not called on cancel (saveTextFile resolves to null in that case).
   const handleExported = useCallback((filename: string): void => {
     setSuccessMessage(`Saved as "${filename}".`);
   }, []);
@@ -542,14 +491,6 @@ function ChatPage() {
 
   // --- Import handlers --------------------------------------------------
 
-  // Applies a parsed session to the current state. Used both for the
-  // "session was empty, import immediately" path and for the "user
-  // confirmed the replace dialog" path. The auto-save effect persists
-  // the new message array to sessionStorage under the existing key; no
-  // new storage key is introduced.
-  //
-  // A success notification with the count of restored messages is set
-  // here so that both import paths surface the same confirmation.
   const applyImportedSession = useCallback((result: ImportResult): void => {
     setMessages(result.messages);
     setExpandedIds(new Set());
@@ -559,29 +500,18 @@ function ChatPage() {
     setSelectedMessageIds(new Set());
     setFilters({ ...DEFAULT_FILTERS });
     setIsFilterSidebarOpen(false);
-    // Sync the model selector to the first assistant model found in the
-    // imported session so that follow-up requests stay on a model the
-    // session already used. When the imported session has no assistant
-    // modelId, the current selection is left untouched.
     const restoredModel = result.messages.find(
       (m) => m.role === 'assistant' && m.modelId,
     )?.modelId;
     if (restoredModel) {
       setSelectedModel(restoredModel);
     }
-    // Success notification. The count reflects every UIMessage that was
-    // restored (both user turns and assistant responses). Grammar is
-    // adjusted for the singular case.
     const importedCount = result.messages.length;
     setSuccessMessage(
       `Imported ${importedCount} message${importedCount === 1 ? '' : 's'}.`,
     );
   }, []);
 
-  // Entry point invoked by ImportMenu when a file was successfully
-  // parsed. When the current session is empty the import is applied
-  // immediately; otherwise the result is staged behind a confirmation
-  // dialog so the user cannot accidentally lose an in-progress session.
   const handleImport = useCallback(
     (result: ImportResult): void => {
       if (messages.length === 0) {
@@ -606,6 +536,84 @@ function ChatPage() {
   }, []);
 
   // --- End import handlers ----------------------------------------------
+
+  // --- Streaming helper -------------------------------------------------
+  //
+  // Streams a completion into the message with the given id. Handles
+  // latency measurement, usage extraction, error surfacing, the metrics
+  // write-back, the isStreaming flag, and the cleanup of empty
+  // placeholders. It does NOT manage abortControllerRef or the global
+  // isStreaming flag: callers do that, because compare mode runs two
+  // streams in parallel under a single controller.
+  //
+  // This helper is the single point where streamChat() is invoked. All
+  // three send-like flows (handleSend, handleRegenerate,
+  // handleRetryOrphanedUser) and the edit flow (handleEditMessage) route
+  // through it.
+  const runStreamToMessage = useCallback(
+    async (
+      targetId: string,
+      conversation: ChatApiMessage[],
+      model: string,
+      signal: AbortSignal,
+    ): Promise<void> => {
+      const startTime = performance.now();
+      const usageHolder: { usage: TokenUsage | undefined } = {
+        usage: undefined,
+      };
+
+      try {
+        await streamChat({
+          messages: conversation,
+          model,
+          signal,
+          onChunk: (chunk) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === targetId
+                  ? { ...m, content: m.content + chunk }
+                  : m,
+              ),
+            );
+          },
+          onUsage: (usage) => {
+            usageHolder.usage = usage;
+          },
+          onError: (message) => {
+            setErrorMessage(message);
+          },
+        });
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unexpected error';
+        setErrorMessage(message);
+      } finally {
+        const latencyMs = Math.round(performance.now() - startTime);
+        const usage = usageHolder.usage;
+        const metrics: MessageMetrics | undefined = usage
+          ? {
+              latencyMs,
+              promptTokens: usage.promptTokens,
+              completionTokens: usage.completionTokens,
+              totalTokens: usage.totalTokens,
+            }
+          : undefined;
+        setMessages((prev) => {
+          const updated = prev.map((m) =>
+            m.id === targetId
+              ? { ...m, isStreaming: false, metrics }
+              : m,
+          );
+          return updated.filter(
+            (m) => !(m.id === targetId && m.content.length === 0),
+          );
+        });
+      }
+    },
+    [],
+  );
+
+  // --- End streaming helper ---------------------------------------------
 
   const handleSend = useCallback(
     async (text: string): Promise<void> => {
@@ -671,69 +679,20 @@ function ChatPage() {
         const controller = new AbortController();
         abortControllerRef.current = controller;
 
-        const runStream = async (
-          model: string,
-          conversation: ChatApiMessage[],
-          targetId: string,
-        ): Promise<void> => {
-          const startTime = performance.now();
-          const usageHolder: { usage: TokenUsage | undefined } = {
-            usage: undefined,
-          };
-
-          try {
-            await streamChat({
-              messages: conversation,
-              model,
-              signal: controller.signal,
-              onChunk: (chunk) => {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === targetId
-                      ? { ...m, content: m.content + chunk }
-                      : m,
-                  ),
-                );
-              },
-              onUsage: (usage) => {
-                usageHolder.usage = usage;
-              },
-              onError: (message) => {
-                setErrorMessage(message);
-              },
-            });
-          } catch (err) {
-            const message =
-              err instanceof Error ? err.message : 'Unexpected error';
-            setErrorMessage(message);
-          } finally {
-            const latencyMs = Math.round(performance.now() - startTime);
-            const usage = usageHolder.usage;
-            const metrics: MessageMetrics | undefined = usage
-              ? {
-                  latencyMs,
-                  promptTokens: usage.promptTokens,
-                  completionTokens: usage.completionTokens,
-                  totalTokens: usage.totalTokens,
-                }
-              : undefined;
-            setMessages((prev) => {
-              const updated = prev.map((m) =>
-                m.id === targetId
-                  ? { ...m, isStreaming: false, metrics }
-                  : m,
-              );
-              return updated.filter(
-                (m) => !(m.id === targetId && m.content.length === 0),
-              );
-            });
-          }
-        };
-
         try {
           await Promise.all([
-            runStream(modelA, conversationA, placeholderA.id),
-            runStream(modelB, conversationB, placeholderB.id),
+            runStreamToMessage(
+              placeholderA.id,
+              conversationA,
+              modelA,
+              controller.signal,
+            ),
+            runStreamToMessage(
+              placeholderB.id,
+              conversationB,
+              modelB,
+              controller.signal,
+            ),
           ]);
         } finally {
           abortControllerRef.current = null;
@@ -767,57 +726,14 @@ function ChatPage() {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      const startTime = performance.now();
-      const usageHolder: { usage: TokenUsage | undefined } = {
-        usage: undefined,
-      };
-
       try {
-        await streamChat({
-          messages: conversationForApi,
-          model: selectedModel,
-          signal: controller.signal,
-          onChunk: (chunk) => {
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, content: m.content + chunk }
-                  : m,
-              ),
-            );
-          },
-          onUsage: (usage) => {
-            usageHolder.usage = usage;
-          },
-          onError: (message) => {
-            setErrorMessage(message);
-          },
-        });
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Unexpected error';
-        setErrorMessage(message);
+        await runStreamToMessage(
+          assistantId,
+          conversationForApi,
+          selectedModel,
+          controller.signal,
+        );
       } finally {
-        const latencyMs = Math.round(performance.now() - startTime);
-        const usage = usageHolder.usage;
-        const metrics: MessageMetrics | undefined = usage
-          ? {
-              latencyMs,
-              promptTokens: usage.promptTokens,
-              completionTokens: usage.completionTokens,
-              totalTokens: usage.totalTokens,
-            }
-          : undefined;
-        setMessages((prev) => {
-          const updated = prev.map((m) =>
-            m.id === assistantId
-              ? { ...m, isStreaming: false, metrics }
-              : m,
-          );
-          return updated.filter(
-            (m) => !(m.id === assistantId && m.content.length === 0),
-          );
-        });
         abortControllerRef.current = null;
         setIsStreaming(false);
       }
@@ -830,6 +746,7 @@ function ChatPage() {
       compareModelA,
       compareModelB,
       preferenceBlock,
+      runStreamToMessage,
     ],
   );
 
@@ -903,11 +820,7 @@ function ChatPage() {
   // --- Filtering pipeline -----------------------------------------------
   //
   // The sidebar filters are applied to conversation turns, not to
-  // individual messages. This is what keeps a hidden turn's request
-  // and reply together: either both are visible or both are hidden.
-  //
-  // The pipeline is skipped entirely when no filter is active, which
-  // keeps the default rendering path identical to before.
+  // individual messages.
   const conversationTurns = useMemo(
     () => computeConversationTurns(messages),
     [messages],
@@ -916,6 +829,94 @@ function ChatPage() {
   const messageToTurnMap = useMemo(
     () => mapMessagesToTurns(conversationTurns),
     [conversationTurns],
+  );
+
+  // Per-message turn info. Used by the regenerate / retry / edit
+  // handlers and by computeHasPair below.
+  //
+  // The map is built directly from the messages array plus the
+  // messageId -> turnId map, rather than from the raw ConversationTurn
+  // objects. This is deliberate: it makes the page independent of the
+  // internal shape of ConversationTurn and only depends on two stable
+  // contracts:
+  //   1. The messages array (each entry has id / role).
+  //   2. The messageId -> turnId map from mapMessagesToTurns.
+  //
+  // This is also what fixes the previous runtime crash
+  // ("turn.assistantIds is not iterable"): the old implementation
+  // assumed that every ConversationTurn exposes an iterable
+  // assistantIds field, which turned out not to be the case.
+  const turnInfoByMessage = useMemo<Map<string, TurnInfo>>(() => {
+    const map = new Map<string, TurnInfo>();
+
+    // Step 1: group message ids by turn id, remembering which message
+    // is the user request and which ones are assistant replies.
+    const turnGroups = new Map<
+      string,
+      { userId: string | null; assistantIds: string[] }
+    >();
+
+    for (const message of messages) {
+      const turnId = messageToTurnMap.get(message.id);
+      if (!turnId) {
+        // A message that did not get assigned to a turn (should not
+        // happen in practice). Skip it rather than emit a broken entry.
+        continue;
+      }
+
+      let group = turnGroups.get(turnId);
+      if (!group) {
+        group = { userId: null, assistantIds: [] };
+        turnGroups.set(turnId, group);
+      }
+
+      if (message.role === 'user') {
+        // First user message wins if several somehow land in the same
+        // turn. With a well-formed turn structure this never happens.
+        if (group.userId === null) {
+          group.userId = message.id;
+        }
+      } else if (message.role === 'assistant') {
+        group.assistantIds.push(message.id);
+      }
+    }
+
+    // Step 2: flatten into the messageId -> TurnInfo map. Every message
+    // in a turn (user and assistant) maps to the SAME TurnInfo object,
+    // so consumers can compare pairing info by reference if needed.
+    for (const group of turnGroups.values()) {
+      const info: TurnInfo = {
+        userId: group.userId,
+        assistantIds: group.assistantIds,
+      };
+      if (group.userId) {
+        map.set(group.userId, info);
+      }
+      for (const aId of group.assistantIds) {
+        map.set(aId, info);
+      }
+    }
+
+    return map;
+  }, [messages, messageToTurnMap]);
+
+  // Whether a message has a paired counterpart in its turn:
+  //   - for an assistant: a user request exists in the same turn
+  //   - for a user: at least one assistant reply exists in the same turn
+  // Returns false for messages that could not be assigned to a turn
+  // (defensive; does not happen in practice).
+  const computeHasPair = useCallback(
+    (msg: UIMessage): boolean => {
+      const info = turnInfoByMessage.get(msg.id);
+      if (!info) {
+        return false;
+      }
+      if (msg.role === 'user') {
+        return info.assistantIds.length > 0;
+      }
+      return info.userId !== null;
+    },
+    [turnInfoByMessage],
   );
 
   const filtersActive = isFiltersActive(filters);
@@ -977,6 +978,307 @@ function ChatPage() {
 
   // --- End filtering pipeline -------------------------------------------
 
+  // --- Regenerate / retry / edit ----------------------------------------
+  //
+  // Regenerate: clears an assistant response and streams a fresh one
+  // into the SAME message id. The paired user request is taken from the
+  // turn structure. The assistant's own model is reused so that in a
+  // compare pair only that side is retried with its original model.
+  const handleRegenerate = useCallback(
+    async (assistantId: string): Promise<void> => {
+      const target = messages.find((m) => m.id === assistantId);
+      if (!target || target.role !== 'assistant' || target.isStreaming) {
+        return;
+      }
+
+      const info = turnInfoByMessage.get(assistantId);
+      if (!info || info.userId === null) {
+        // Orphaned assistant: the button is disabled upstream; this is
+        // a defensive guard.
+        return;
+      }
+
+      const userIdx = messages.findIndex((m) => m.id === info.userId);
+      if (userIdx < 0) {
+        return;
+      }
+      const userMsg = messages[userIdx];
+
+      const history = messages.slice(0, userIdx);
+      const model = target.modelId ?? selectedModel;
+      const conversation = buildConversation(
+        history,
+        systemPrompt,
+        userMsg.content,
+        target.modelId ?? null,
+        preferenceBlock,
+      );
+
+      // Clear the response in place and start a fresh stream.
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId
+            ? {
+                ...m,
+                content: '',
+                isStreaming: true,
+                metrics: undefined,
+                feedback: undefined,
+              }
+            : m,
+        ),
+      );
+      setIsStreaming(true);
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        await runStreamToMessage(
+          assistantId,
+          conversation,
+          model,
+          controller.signal,
+        );
+      } finally {
+        abortControllerRef.current = null;
+        setIsStreaming(false);
+      }
+    },
+    [
+      messages,
+      turnInfoByMessage,
+      systemPrompt,
+      selectedModel,
+      preferenceBlock,
+      runStreamToMessage,
+    ],
+  );
+
+  // Retry (orphaned user): creates a fresh assistant placeholder right
+  // after the user and streams into it. Always single mode with the
+  // currently selected model; compare mode fan-out is reserved for
+  // handleSend.
+  //
+  // Timestamp refresh: the conversation-turn builder in chatFilters.ts
+  // refuses to join a user and an assistant into the same turn unless
+  // their timestamps are within MAX_TURN_JOIN_GAP_MS (1000 ms) of each
+  // other. An orphaned user, by definition, lost its reply long ago,
+  // so its stored timestamp is stale. We refresh it in the same
+  // synchronous block that creates the assistant placeholder, so the
+  // new pair is recognised as a fully-formed turn (not as two separate
+  // orphaned turns). The message id is preserved, so every id-based
+  // piece of state (expandedIds, selectedMessageIds, navigation
+  // anchors) continues to work unchanged.
+  const handleRetryOrphanedUser = useCallback(
+    async (userId: string): Promise<void> => {
+      const userIdx = messages.findIndex((m) => m.id === userId);
+      if (userIdx < 0) {
+        return;
+      }
+      const userMsg = messages[userIdx];
+      if (userMsg.role !== 'user') {
+        return;
+      }
+
+      const history = messages.slice(0, userIdx);
+
+      const refreshedTimestamp = Date.now();
+      const refreshedUser: UIMessage = {
+        ...userMsg,
+        timestamp: refreshedTimestamp,
+      };
+
+      const placeholder: UIMessage = {
+        id: generateId(),
+        role: 'assistant',
+        content: '',
+        isStreaming: true,
+        // Placed one millisecond after the refreshed user timestamp so
+        // the pair is ordered consistently even if the system clock
+        // resolution is coarse. Well within the join window.
+        timestamp: refreshedTimestamp + 1,
+        modelId: selectedModel,
+      };
+
+      setMessages((prev) => {
+        const idx = prev.findIndex((m) => m.id === userId);
+        if (idx < 0) {
+          return prev;
+        }
+        return [
+          ...prev.slice(0, idx),
+          refreshedUser,
+          placeholder,
+          ...prev.slice(idx + 1),
+        ];
+      });
+      setIsStreaming(true);
+
+      const conversation = buildConversation(
+        history,
+        systemPrompt,
+        userMsg.content,
+        null,
+        preferenceBlock,
+      );
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        await runStreamToMessage(
+          placeholder.id,
+          conversation,
+          selectedModel,
+          controller.signal,
+        );
+      } finally {
+        abortControllerRef.current = null;
+        setIsStreaming(false);
+      }
+    },
+    [messages, systemPrompt, selectedModel, preferenceBlock, runStreamToMessage],
+  );
+
+  // Edit (user): replaces the user content, removes the paired
+  // assistant(s), and streams fresh responses into new placeholders.
+  // The historical mode is derived from the turn structure, not from the
+  // current compareMode toggle: if the old turn had two assistants, we
+  // stream two new ones (using the historical model ids in order); if it
+  // had one, we stream one. Downstream messages are preserved (scoped
+  // edit).
+  //
+  // The updated user already receives a fresh timestamp, so the new
+  // placeholders join it automatically inside the join window; no extra
+  // timestamp handling is required here.
+  const handleEditMessage = useCallback(
+    async (userId: string, newText: string): Promise<void> => {
+      const userIdx = messages.findIndex((m) => m.id === userId);
+      if (userIdx < 0) {
+        return;
+      }
+      const oldUser = messages[userIdx];
+      if (oldUser.role !== 'user') {
+        return;
+      }
+
+      const trimmed = newText.trim();
+      if (trimmed.length === 0) {
+        return;
+      }
+
+      const info = turnInfoByMessage.get(userId);
+      const pairedAssistantIds = new Set(info?.assistantIds ?? []);
+      const pairedAssistantModels = messages
+        .filter((m) => pairedAssistantIds.has(m.id))
+        .map((m) => m.modelId)
+        .filter((m): m is string => Boolean(m));
+      const wasCompare = pairedAssistantIds.size > 1;
+
+      let modelsToRun: string[];
+      if (wasCompare) {
+        modelsToRun = [
+          pairedAssistantModels[0] ?? compareModelA,
+          pairedAssistantModels[1] ?? compareModelB,
+        ];
+      } else {
+        modelsToRun = [pairedAssistantModels[0] ?? selectedModel];
+      }
+
+      const newPairId = wasCompare ? generateId() : undefined;
+      const newPlaceholders: UIMessage[] = modelsToRun.map((model) => ({
+        id: generateId(),
+        role: 'assistant',
+        content: '',
+        isStreaming: true,
+        timestamp: Date.now(),
+        modelId: model,
+        comparePairId: newPairId,
+      }));
+
+      const updatedUser: UIMessage = {
+        ...oldUser,
+        content: newText,
+        timestamp: Date.now(),
+      };
+
+      const before = messages.slice(0, userIdx);
+      const after = messages
+        .slice(userIdx + 1)
+        .filter((m) => !pairedAssistantIds.has(m.id));
+
+      setMessages([...before, updatedUser, ...newPlaceholders, ...after]);
+      setIsStreaming(true);
+
+      const conversations = newPlaceholders.map((p) =>
+        buildConversation(
+          before,
+          systemPrompt,
+          newText,
+          wasCompare ? (p.modelId ?? null) : null,
+          preferenceBlock,
+        ),
+      );
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        await Promise.all(
+          newPlaceholders.map((p, i) =>
+            runStreamToMessage(
+              p.id,
+              conversations[i],
+              p.modelId ?? selectedModel,
+              controller.signal,
+            ),
+          ),
+        );
+      } finally {
+        abortControllerRef.current = null;
+        setIsStreaming(false);
+      }
+    },
+    [
+      messages,
+      turnInfoByMessage,
+      systemPrompt,
+      selectedModel,
+      compareModelA,
+      compareModelB,
+      preferenceBlock,
+      runStreamToMessage,
+    ],
+  );
+
+  // --- End regenerate / retry / edit ------------------------------------
+
+  // --- Navigation rail ---------------------------------------------------
+  const navAnchors = useMemo(
+    () => buildNavAnchors(messages, messageToTurnMap, visibleTurnIds),
+    [messages, messageToTurnMap, visibleTurnIds],
+  );
+
+  const navAnchorIds = useMemo(
+    () => navAnchors.map((anchor) => anchor.id),
+    [navAnchors],
+  );
+
+  const activeAnchorId = useScrollSpy(navAnchorIds, scrollContainerRef);
+
+  const handleNavigateAnchor = useCallback((anchorId: string): void => {
+    const el = document.getElementById(anchorId);
+    if (!el) {
+      return;
+    }
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
+
+  const navRailVisible = navAnchors.length > 1 && !selectionMode;
+
+  // --- End navigation rail -----------------------------------------------
+
   const handleCompareModeChange = useCallback(
     (_event: ChangeEvent<HTMLInputElement>, checked: boolean): void => {
       setCompareMode(checked);
@@ -984,10 +1286,7 @@ function ChatPage() {
     [],
   );
 
-  // Aggregate session stats for the SessionDashboard. In addition to
-  // latency and tokens, this aggregates the liked / disliked tally from
-  // UIMessage.feedback so the dashboard can show the rating activity and
-  // drive the personalization indicator.
+  // Aggregate session stats for the SessionDashboard.
   const sessionStats = useMemo<SessionStats | null>(() => {
     const withMetrics = messages.filter(
       (m) => m.role === 'assistant' && !m.isStreaming && m.metrics,
@@ -1026,454 +1325,470 @@ function ChatPage() {
 
   const canClearHistory = messages.length > 0 && !isStreaming;
 
-  // Derived values for the import confirmation dialog. When
-  // pendingImport is null the dialog is not rendered, so these values
-  // are only used for display and never trigger a stale-render issue.
   const pendingImportCount = pendingImport?.messages.length ?? 0;
   const pendingImportIsMarkdown = pendingImport?.fidelity === 'markdown';
 
   return (
-    <Container
-      maxWidth="md"
-      sx={{
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        py: 2,
-        gap: 2,
-      }}
-    >
-      <Box
+    <>
+      <ChatNavRail
+        anchors={navAnchors}
+        activeId={activeAnchorId}
+        onNavigate={handleNavigateAnchor}
+        visible={navRailVisible}
+      />
+      <Container
+        maxWidth="md"
         sx={{
+          height: '100%',
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
+          flexDirection: 'column',
+          py: 2,
           gap: 2,
-          flexWrap: 'wrap',
         }}
       >
-        <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>
-          AI Project Architect
-        </Typography>
-
         <Box
           sx={{
             display: 'flex',
             alignItems: 'center',
-            gap: 1.5,
+            justifyContent: 'space-between',
+            gap: 2,
             flexWrap: 'wrap',
           }}
         >
-          <TextField
-            size="small"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="Search session"
-            slotProps={{
-              htmlInput: { 'aria-label': 'Search session' },
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              },
-            }}
-            sx={{ minWidth: 220 }}
-          />
+          <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>
+            AI Project Architect
+          </Typography>
 
-          <Tooltip title="Filters">
-            <span>
-              <Badge badgeContent={activeFilterCount} color="primary">
-                <IconButton
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1.5,
+              flexWrap: 'wrap',
+            }}
+          >
+            <TextField
+              size="small"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search session"
+              slotProps={{
+                htmlInput: { 'aria-label': 'Search session' },
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon fontSize="small" />
+                    </InputAdornment>
+                  ),
+                },
+              }}
+              sx={{ minWidth: 220 }}
+            />
+
+            <Tooltip title="Filters">
+              <span>
+                <Badge badgeContent={activeFilterCount} color="primary">
+                  <IconButton
+                    size="small"
+                    onClick={handleOpenFilters}
+                    aria-label="Open filters"
+                    disabled={isStreaming}
+                  >
+                    <FilterListIcon fontSize="small" />
+                  </IconButton>
+                </Badge>
+              </span>
+            </Tooltip>
+
+            {planIds.length > 0 ? (
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={
+                  allPlansExpanded ? <UnfoldLessIcon /> : <UnfoldMoreIcon />
+                }
+                onClick={handleToggleAll}
+                disabled={isStreaming}
+              >
+                {allPlansExpanded ? 'Collapse all' : 'Expand all'}
+              </Button>
+            ) : null}
+
+            <FormControlLabel
+              control={
+                <Switch
                   size="small"
-                  onClick={handleOpenFilters}
-                  aria-label="Open filters"
+                  checked={compareMode}
+                  onChange={handleCompareModeChange}
+                  disabled={isStreaming}
+                />
+              }
+              label="Compare"
+            />
+
+            {compareMode ? (
+              <>
+                <FormControl size="small" sx={{ minWidth: 200 }}>
+                  <InputLabel id="compare-model-a-label">Model A</InputLabel>
+                  <Select
+                    labelId="compare-model-a-label"
+                    id="compare-model-a-select"
+                    value={compareModelA}
+                    label="Model A"
+                    onChange={(event) => setCompareModelA(event.target.value)}
+                    disabled={isStreaming}
+                  >
+                    {AVAILABLE_MODELS.map((option) => (
+                      <MenuItem key={option.value} value={option.value}>
+                        {option.label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+
+                <FormControl size="small" sx={{ minWidth: 200 }}>
+                  <InputLabel id="compare-model-b-label">Model B</InputLabel>
+                  <Select
+                    labelId="compare-model-b-label"
+                    id="compare-model-b-select"
+                    value={compareModelB}
+                    label="Model B"
+                    onChange={(event) => setCompareModelB(event.target.value)}
+                    disabled={isStreaming}
+                  >
+                    {AVAILABLE_MODELS.map((option) => (
+                      <MenuItem key={option.value} value={option.value}>
+                        {option.label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </>
+            ) : (
+              <FormControl size="small" sx={{ minWidth: 240 }}>
+                <InputLabel id="model-select-label">Model</InputLabel>
+                <Select
+                  labelId="model-select-label"
+                  id="model-select"
+                  value={selectedModel}
+                  label="Model"
+                  onChange={handleModelChange}
                   disabled={isStreaming}
                 >
-                  <FilterListIcon fontSize="small" />
-                </IconButton>
-              </Badge>
-            </span>
-          </Tooltip>
+                  {AVAILABLE_MODELS.map((option) => (
+                    <MenuItem key={option.value} value={option.value}>
+                      {option.label}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            )}
 
-          {planIds.length > 0 ? (
+            {isStreaming ? (
+              <Button
+                size="small"
+                variant="contained"
+                color="error"
+                startIcon={<StopCircleOutlinedIcon />}
+                onClick={handleStop}
+                aria-label="Stop generating response"
+              >
+                Stop
+              </Button>
+            ) : null}
+
+            <Tooltip title="Export">
+              <span>
+                <IconButton
+                  size="small"
+                  onClick={handleMainExportClick}
+                  aria-label="Start export selection"
+                  disabled={isStreaming || messages.length === 0}
+                >
+                  <DownloadOutlinedIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+
+            <ImportMenu
+              disabled={isStreaming}
+              onImport={handleImport}
+              onImportError={setErrorMessage}
+            />
+
+            <Tooltip title="System prompt">
+              <span>
+                <IconButton
+                  size="small"
+                  onClick={handleOpenPromptDialog}
+                  aria-label="Open system prompt settings"
+                  disabled={isStreaming}
+                >
+                  <TuneIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+
             <Button
               size="small"
               variant="outlined"
-              startIcon={
-                allPlansExpanded ? <UnfoldLessIcon /> : <UnfoldMoreIcon />
-              }
-              onClick={handleToggleAll}
-              disabled={isStreaming}
-            >
-              {allPlansExpanded ? 'Collapse all' : 'Expand all'}
-            </Button>
-          ) : null}
-
-          <FormControlLabel
-            control={
-              <Switch
-                size="small"
-                checked={compareMode}
-                onChange={handleCompareModeChange}
-                disabled={isStreaming}
-              />
-            }
-            label="Compare"
-          />
-
-          {compareMode ? (
-            <>
-              <FormControl size="small" sx={{ minWidth: 200 }}>
-                <InputLabel id="compare-model-a-label">Model A</InputLabel>
-                <Select
-                  labelId="compare-model-a-label"
-                  id="compare-model-a-select"
-                  value={compareModelA}
-                  label="Model A"
-                  onChange={(event) => setCompareModelA(event.target.value)}
-                  disabled={isStreaming}
-                >
-                  {AVAILABLE_MODELS.map((option) => (
-                    <MenuItem key={option.value} value={option.value}>
-                      {option.label}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-
-              <FormControl size="small" sx={{ minWidth: 200 }}>
-                <InputLabel id="compare-model-b-label">Model B</InputLabel>
-                <Select
-                  labelId="compare-model-b-label"
-                  id="compare-model-b-select"
-                  value={compareModelB}
-                  label="Model B"
-                  onChange={(event) => setCompareModelB(event.target.value)}
-                  disabled={isStreaming}
-                >
-                  {AVAILABLE_MODELS.map((option) => (
-                    <MenuItem key={option.value} value={option.value}>
-                      {option.label}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            </>
-          ) : (
-            <FormControl size="small" sx={{ minWidth: 240 }}>
-              <InputLabel id="model-select-label">Model</InputLabel>
-              <Select
-                labelId="model-select-label"
-                id="model-select"
-                value={selectedModel}
-                label="Model"
-                onChange={handleModelChange}
-                disabled={isStreaming}
-              >
-                {AVAILABLE_MODELS.map((option) => (
-                  <MenuItem key={option.value} value={option.value}>
-                    {option.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          )}
-
-          {isStreaming ? (
-            <Button
-              size="small"
-              variant="contained"
               color="error"
-              startIcon={<StopCircleOutlinedIcon />}
-              onClick={handleStop}
-              aria-label="Stop generating response"
+              startIcon={<DeleteOutlinedIcon />}
+              onClick={handleOpenClearDialog}
+              disabled={!canClearHistory}
             >
-              Stop
+              Clear history
             </Button>
-          ) : null}
-
-          <Tooltip title="Export">
-            <span>
-              <IconButton
-                size="small"
-                onClick={handleMainExportClick}
-                aria-label="Start export selection"
-                disabled={isStreaming || messages.length === 0}
-              >
-                <DownloadOutlinedIcon fontSize="small" />
-              </IconButton>
-            </span>
-          </Tooltip>
-
-          <ImportMenu
-            disabled={isStreaming}
-            onImport={handleImport}
-            onImportError={setErrorMessage}
-          />
-
-          <Tooltip title="System prompt">
-            <span>
-              <IconButton
-                size="small"
-                onClick={handleOpenPromptDialog}
-                aria-label="Open system prompt settings"
-                disabled={isStreaming}
-              >
-                <TuneIcon fontSize="small" />
-              </IconButton>
-            </span>
-          </Tooltip>
-
-          <Button
-            size="small"
-            variant="outlined"
-            color="error"
-            startIcon={<DeleteOutlinedIcon />}
-            onClick={handleOpenClearDialog}
-            disabled={!canClearHistory}
-          >
-            Clear history
-          </Button>
+          </Box>
         </Box>
-      </Box>
 
-      <Alert
-        severity="info"
-        icon={<LockOutlinedIcon fontSize="small" />}
-        variant="outlined"
-        sx={{ py: 0.25 }}
-      >
-        Your data is stored only in this browser tab.
-      </Alert>
+        <Alert
+          severity="info"
+          icon={<LockOutlinedIcon fontSize="small" />}
+          variant="outlined"
+          sx={{ py: 0.25 }}
+        >
+          Your data is stored only in this browser tab.
+        </Alert>
 
-      {sessionStats ? (
-        <SessionDashboard
-          stats={sessionStats}
-          personalized={preferenceProfile.ready}
-        />
-      ) : null}
+        {sessionStats ? (
+          <SessionDashboard
+            stats={sessionStats}
+            personalized={preferenceProfile.ready}
+          />
+        ) : null}
 
-      <Paper
-        ref={scrollContainerRef}
-        elevation={0}
-        variant="outlined"
-        sx={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: 'auto',
-          p: 2,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 2,
-          bgcolor: 'background.default',
-        }}
-      >
-        {messages.length === 0 ? (
-          <Box
-            sx={{
-              flex: 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              textAlign: 'center',
-              px: 2,
-            }}
-          >
-            <Typography variant="body1" color="text.secondary">
-              Describe your project idea to receive a structured development
-              plan, or ask a technical question.
-            </Typography>
-          </Box>
-        ) : visibleRows.length === 0 ? (
-          <Box
-            sx={{
-              flex: 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              textAlign: 'center',
-              px: 2,
-            }}
-          >
-            <Typography variant="body1" color="text.secondary">
-              No messages match your search or filters.
-            </Typography>
-          </Box>
-        ) : (
-          visibleRows.map((row) => {
-            if (row.sides.length === 1) {
-              const messageId = row.sides[0].message.id;
+        <Paper
+          ref={scrollContainerRef}
+          elevation={0}
+          variant="outlined"
+          sx={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            p: 2,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2,
+            bgcolor: 'background.default',
+          }}
+        >
+          {messages.length === 0 ? (
+            <Box
+              sx={{
+                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                textAlign: 'center',
+                px: 2,
+              }}
+            >
+              <Typography variant="body1" color="text.secondary">
+                Describe your project idea to receive a structured development
+                plan, or ask a technical question.
+              </Typography>
+            </Box>
+          ) : visibleRows.length === 0 ? (
+            <Box
+              sx={{
+                flex: 1,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                textAlign: 'center',
+                px: 2,
+              }}
+            >
+              <Typography variant="body1" color="text.secondary">
+                No messages match your search or filters.
+              </Typography>
+            </Box>
+          ) : (
+            visibleRows.map((row) => {
+              if (row.sides.length === 1) {
+                const messageId = row.sides[0].message.id;
+                return (
+                  <SingleMessageRow
+                    key={row.key}
+                    side={row.sides[0]}
+                    isSearching={isSearching}
+                    expandedIds={expandedIds}
+                    onToggleCard={handleToggleCard}
+                    onDelete={handleDeleteMessage}
+                    onFeedback={handleMessageFeedback}
+                    selectionMode={selectionMode}
+                    selected={selectedMessageIds.has(messageId)}
+                    onToggleSelected={handleToggleSelected}
+                    onStartSelectionExport={handleStartSelectionExport}
+                    hasPair={computeHasPair(row.sides[0].message)}
+                    onRegenerate={handleRegenerate}
+                    onRetryOrphanedUser={handleRetryOrphanedUser}
+                    onEditMessage={handleEditMessage}
+                    anyStreaming={isStreaming}
+                  />
+                );
+              }
+
+              const left = row.sides[0];
+              const right = row.sides[1] ?? row.sides[0];
+              const pairId =
+                left.message.comparePairId ??
+                right.message.comparePairId ??
+                row.key;
+
               return (
-                <SingleMessageRow
+                <ComparePairRow
                   key={row.key}
-                  side={row.sides[0]}
+                  left={left}
+                  right={right}
                   isSearching={isSearching}
                   expandedIds={expandedIds}
                   onToggleCard={handleToggleCard}
                   onDelete={handleDeleteMessage}
                   onFeedback={handleMessageFeedback}
                   selectionMode={selectionMode}
-                  selected={selectedMessageIds.has(messageId)}
+                  leftSelected={selectedMessageIds.has(left.message.id)}
+                  rightSelected={selectedMessageIds.has(right.message.id)}
                   onToggleSelected={handleToggleSelected}
                   onStartSelectionExport={handleStartSelectionExport}
+                  diffModeEnabled={diffModePairs.has(pairId)}
+                  onToggleDiffMode={handleToggleDiffMode}
+                  leftHasPair={computeHasPair(left.message)}
+                  rightHasPair={computeHasPair(right.message)}
+                  onRegenerate={handleRegenerate}
+                  onRetryOrphanedUser={handleRetryOrphanedUser}
+                  onEditMessage={handleEditMessage}
+                  anyStreaming={isStreaming}
                 />
               );
-            }
+            })
+          )}
+        </Paper>
 
-            const left = row.sides[0];
-            const right = row.sides[1] ?? row.sides[0];
-            const pairId =
-              left.message.comparePairId ??
-              right.message.comparePairId ??
-              row.key;
-
-            return (
-              <ComparePairRow
-                key={row.key}
-                left={left}
-                right={right}
-                isSearching={isSearching}
-                expandedIds={expandedIds}
-                onToggleCard={handleToggleCard}
-                onDelete={handleDeleteMessage}
-                onFeedback={handleMessageFeedback}
-                selectionMode={selectionMode}
-                leftSelected={selectedMessageIds.has(left.message.id)}
-                rightSelected={selectedMessageIds.has(right.message.id)}
-                onToggleSelected={handleToggleSelected}
-                onStartSelectionExport={handleStartSelectionExport}
-                diffModeEnabled={diffModePairs.has(pairId)}
-                onToggleDiffMode={handleToggleDiffMode}
-              />
-            );
-          })
-        )}
-      </Paper>
-
-      {selectionMode ? (
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 1,
-          }}
-        >
-          <Button
-            variant="outlined"
-            startIcon={<ArrowBackIcon />}
-            onClick={handleExitSelectionMode}
+        {selectionMode ? (
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1,
+            }}
           >
-            Back
-          </Button>
-          <ExportMenu
-            messages={selectedMessages}
-            onAfterExport={handleExitSelectionMode}
-            onExported={handleExported}
-            variant="button"
+            <Button
+              variant="outlined"
+              startIcon={<ArrowBackIcon />}
+              onClick={handleExitSelectionMode}
+            >
+              Back
+            </Button>
+            <ExportMenu
+              messages={selectedMessages}
+              onAfterExport={handleExitSelectionMode}
+              onExported={handleExported}
+              variant="button"
+            />
+          </Box>
+        ) : (
+          <ChatInput
+            onSend={handleSend}
+            disabled={isStreaming}
+            onError={setErrorMessage}
           />
-        </Box>
-      ) : (
-        <ChatInput
-          onSend={handleSend}
-          disabled={isStreaming}
-          onError={setErrorMessage}
+        )}
+
+        <FilterSidebar
+          open={isFilterSidebarOpen}
+          onClose={handleCloseFilters}
+          filters={filters}
+          onChange={handleFiltersChange}
+          availableModels={usedModels}
+          resultCount={filterResultCount}
+          totalCount={conversationTurns.length}
         />
-      )}
 
-      <FilterSidebar
-        open={isFilterSidebarOpen}
-        onClose={handleCloseFilters}
-        filters={filters}
-        onChange={handleFiltersChange}
-        availableModels={usedModels}
-        resultCount={filterResultCount}
-        totalCount={conversationTurns.length}
-      />
+        <ErrorSnackbar
+          open={errorMessage.length > 0}
+          message={errorMessage}
+          onClose={() => setErrorMessage('')}
+        />
 
-      <ErrorSnackbar
-        open={errorMessage.length > 0}
-        message={errorMessage}
-        onClose={() => setErrorMessage('')}
-      />
+        <SuccessSnackbar
+          open={successMessage.length > 0}
+          message={successMessage}
+          onClose={() => setSuccessMessage('')}
+        />
 
-      <SuccessSnackbar
-        open={successMessage.length > 0}
-        message={successMessage}
-        onClose={() => setSuccessMessage('')}
-      />
+        <Dialog
+          open={isClearDialogOpen}
+          onClose={handleCloseClearDialog}
+          aria-labelledby="clear-history-dialog-title"
+          aria-describedby="clear-history-dialog-description"
+        >
+          <DialogTitle id="clear-history-dialog-title">
+            Clear chat history?
+          </DialogTitle>
+          <DialogContent>
+            <DialogContentText id="clear-history-dialog-description">
+              This will permanently remove all messages in this browser tab.
+              The action cannot be undone.
+            </DialogContentText>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={handleCloseClearDialog}>Cancel</Button>
+            <Button
+              onClick={handleConfirmClear}
+              color="error"
+              variant="contained"
+              autoFocus
+            >
+              Clear
+            </Button>
+          </DialogActions>
+        </Dialog>
 
-      <Dialog
-        open={isClearDialogOpen}
-        onClose={handleCloseClearDialog}
-        aria-labelledby="clear-history-dialog-title"
-        aria-describedby="clear-history-dialog-description"
-      >
-        <DialogTitle id="clear-history-dialog-title">
-          Clear chat history?
-        </DialogTitle>
-        <DialogContent>
-          <DialogContentText id="clear-history-dialog-description">
-            This will permanently remove all messages in this browser tab.
-            The action cannot be undone.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={handleCloseClearDialog}>Cancel</Button>
-          <Button
-            onClick={handleConfirmClear}
-            color="error"
-            variant="contained"
-            autoFocus
-          >
-            Clear
-          </Button>
-        </DialogActions>
-      </Dialog>
+        <Dialog
+          open={pendingImport !== null}
+          onClose={handleCancelImport}
+          aria-labelledby="import-replace-dialog-title"
+          aria-describedby="import-replace-dialog-description"
+        >
+          <DialogTitle id="import-replace-dialog-title">
+            Replace current session?
+          </DialogTitle>
+          <DialogContent>
+            <DialogContentText id="import-replace-dialog-description">
+              This will replace all messages currently in this browser tab
+              with {pendingImportCount} imported message
+              {pendingImportCount === 1 ? '' : 's'}.
+              {pendingImportIsMarkdown
+                ? ' Markdown import restores text context only; structured plan cards, metrics and compare pairs are not restored.'
+                : ''}
+              {' '}The action cannot be undone.
+            </DialogContentText>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={handleCancelImport}>Cancel</Button>
+            <Button
+              onClick={handleConfirmImport}
+              color="primary"
+              variant="contained"
+              autoFocus
+            >
+              Replace
+            </Button>
+          </DialogActions>
+        </Dialog>
 
-      <Dialog
-        open={pendingImport !== null}
-        onClose={handleCancelImport}
-        aria-labelledby="import-replace-dialog-title"
-        aria-describedby="import-replace-dialog-description"
-      >
-        <DialogTitle id="import-replace-dialog-title">
-          Replace current session?
-        </DialogTitle>
-        <DialogContent>
-          <DialogContentText id="import-replace-dialog-description">
-            This will replace all messages currently in this browser tab
-            with {pendingImportCount} imported message
-            {pendingImportCount === 1 ? '' : 's'}.
-            {pendingImportIsMarkdown
-              ? ' Markdown import restores text context only; structured plan cards, metrics and compare pairs are not restored.'
-              : ''}
-            {' '}The action cannot be undone.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={handleCancelImport}>Cancel</Button>
-          <Button
-            onClick={handleConfirmImport}
-            color="primary"
-            variant="contained"
-            autoFocus
-          >
-            Replace
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      <SystemPromptViewer
-        open={isPromptDialogOpen}
-        onClose={handleClosePromptDialog}
-        prompt={promptSettings.prompt}
-        templateId={promptSettings.templateId}
-        onApply={handleApplyPrompt}
-      />
-    </Container>
+        <SystemPromptViewer
+          open={isPromptDialogOpen}
+          onClose={handleClosePromptDialog}
+          prompt={promptSettings.prompt}
+          templateId={promptSettings.templateId}
+          onApply={handleApplyPrompt}
+        />
+      </Container>
+    </>
   );
 }
 
