@@ -133,6 +133,38 @@
 //   - Edit already refreshes the user's timestamp, so it does not need
 //     a similar adjustment.
 //
+// Scroll-to-bottom button:
+//   - A floating action button anchored to the bottom-right area of
+//     the viewport. It becomes visible whenever the message feed is
+//     scrolled away from its bottom edge (further than
+//     useScrolledUp's BOTTOM_THRESHOLD_PX). Clicking it smooth-scrolls
+//     the feed back to the bottom.
+//
+// Copy buttons:
+//   - Each user request exposes a "Copy request" action inside its
+//     hover action row; it copies the raw message text as plain text.
+//   - Each finished assistant response exposes a "Copy as Markdown"
+//     action below its content, next to the per-message export trigger.
+//     It copies the normalized Markdown rendering of the response
+//     (normalizeAssistantContentForHistory), which mirrors what the
+//     user sees in the parsed card. Copy success and failure are
+//     surfaced through the existing SuccessSnackbar / ErrorSnackbar.
+//
+// Mermaid viewer (in-UI architecture diagram):
+//   - The header exposes a "View diagram" action (AccountTree icon)
+//     next to Export. It opens MermaidViewerDialog, which renders the
+//     LAST parsed plan of the session as a Mermaid diagram.
+//   - The diagram source is produced by planToMermaid() from
+//     utils/exportFormats.ts (the same formatter used by the
+//     "Last plan as Mermaid diagram" export). No additional schema
+//     work is required.
+//   - The mermaid library itself is loaded lazily by MermaidDiagram
+//     via a dynamic import(), so it lands in its own Vite chunk and
+//     never touches the initial page bundle.
+//   - The button is disabled when no parseable plan exists in the
+//     session (lastPlanMermaidCode === null), matching the gating of
+//     the "Last plan as ..." export items.
+//
 // MUI v9 notes:
 //   - TextField uses slotProps.htmlInput / slotProps.input.
 //   - System layout props go through sx.
@@ -167,6 +199,7 @@ import {
   Typography,
 } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material';
+import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
@@ -186,11 +219,14 @@ import {
   ComparePairRow,
   SingleMessageRow,
 } from '../components/chat/MessageRows';
+import MermaidViewerDialog from '../components/chat/MermaidViewerDialog';
+import ScrollToBottomButton from '../components/chat/ScrollToBottomButton';
 import SessionDashboard from '../components/chat/SessionDashboard';
 import type { SessionStats } from '../components/chat/SessionDashboard';
 import SystemPromptViewer from '../components/chat/SystemPromptViewer';
 import ErrorSnackbar from '../components/common/ErrorSnackbar';
 import SuccessSnackbar from '../components/common/SuccessSnackbar';
+import { useScrolledUp } from '../hooks/useScrolledUp';
 import { useScrollSpy } from '../hooks/useScrollSpy';
 import { streamChat } from '../services/api';
 import { AVAILABLE_MODELS } from '../types/chat';
@@ -203,6 +239,8 @@ import type {
   UIMessage,
 } from '../types/chat';
 import { buildNavAnchors } from '../utils/chatNavigation';
+import { copyToClipboard } from '../utils/clipboard';
+import { planToMermaid } from '../utils/exportFormats';
 import { parseProjectResponse } from '../utils/parseProjectPlan';
 import {
   clearHistory,
@@ -234,6 +272,7 @@ import {
   buildConversation,
   generateId,
   groupIntoRows,
+  normalizeAssistantContentForHistory,
 } from './chatPageHelpers';
 import type { RenderedMessage, RenderRow } from './chatPageHelpers';
 
@@ -270,6 +309,8 @@ function ChatPage() {
     loadPromptSettings(),
   );
   const [isPromptDialogOpen, setIsPromptDialogOpen] = useState(false);
+  // Mermaid viewer dialog (session-level, shows the LAST parsed plan).
+  const [isMermaidDialogOpen, setIsMermaidDialogOpen] = useState(false);
   // Stage 8: compare mode state.
   const [compareMode, setCompareMode] = useState(false);
   const [compareModelA, setCompareModelA] = useState<string>(
@@ -301,6 +342,10 @@ function ChatPage() {
   const parseCacheRef = useRef<
     Map<string, { content: string; parsed: ProjectResponse | null }>
   >(new Map());
+
+  // Tracks whether the feed is scrolled away from its bottom edge.
+  // Drives the visibility of the floating scroll-to-bottom button.
+  const isScrolledUp = useScrolledUp(scrollContainerRef);
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -362,6 +407,18 @@ function ChatPage() {
     [],
   );
 
+  // --- Mermaid viewer handlers ------------------------------------------
+
+  const handleOpenMermaidDialog = useCallback((): void => {
+    setIsMermaidDialogOpen(true);
+  }, []);
+
+  const handleCloseMermaidDialog = useCallback((): void => {
+    setIsMermaidDialogOpen(false);
+  }, []);
+
+  // --- End Mermaid viewer handlers --------------------------------------
+
   const systemPrompt = promptSettings.prompt;
 
   // Adaptive planning: derive the preference profile from the current
@@ -409,6 +466,43 @@ function ChatPage() {
       return next;
     });
   }, []);
+
+  // Smooth-scrolls the feed to its bottom edge. Used by the floating
+  // scroll-to-bottom button. The scroll container is the only vertical
+  // scroll owner of the page.
+  const handleScrollToBottom = useCallback((): void => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+  }, []);
+
+  // Copies a single message to the system clipboard.
+  //   - user request -> raw content as plain text
+  //   - assistant    -> normalized Markdown rendering
+  //     (normalizeAssistantContentForHistory: plan -> compact Markdown,
+  //     answer -> parsed.text, unparsed -> raw content)
+  // Success and failure are surfaced through the existing snackbars.
+  const handleCopyMessage = useCallback(
+    async (id: string): Promise<void> => {
+      const message = messages.find((m) => m.id === id);
+      if (!message) {
+        return;
+      }
+      const text =
+        message.role === 'user'
+          ? message.content
+          : normalizeAssistantContentForHistory(message.content);
+      const ok = await copyToClipboard(text);
+      if (ok) {
+        setSuccessMessage('Copied to clipboard.');
+      } else {
+        setErrorMessage('Failed to copy to clipboard.');
+      }
+    },
+    [messages],
+  );
 
   // Per-pair diff mode toggle.
   const handleToggleDiffMode = useCallback((pairId: string): void => {
@@ -788,6 +882,21 @@ function ChatPage() {
         .map((entry) => entry.message.id),
     [renderedMessages],
   );
+
+  // Mermaid source for the LAST parsed plan in the session, or null
+  // when no plan has been produced yet. Walks renderedMessages from the
+  // end so it reuses the parse cache rather than re-parsing the raw
+  // message list. This is the same traversal pattern used for
+  // planIds above.
+  const lastPlanMermaidCode = useMemo<string | null>(() => {
+    for (let i = renderedMessages.length - 1; i >= 0; i -= 1) {
+      const entry = renderedMessages[i];
+      if (entry.parsed?.kind === 'plan') {
+        return planToMermaid(entry.parsed);
+      }
+    }
+    return null;
+  }, [renderedMessages]);
 
   const allPlansExpanded =
     planIds.length > 0 && planIds.every((id) => expandedIds.has(id));
@@ -1497,6 +1606,25 @@ function ChatPage() {
               </Button>
             ) : null}
 
+            <Tooltip
+              title={
+                lastPlanMermaidCode
+                  ? 'View architecture diagram'
+                  : 'No plan available to visualize'
+              }
+            >
+              <span>
+                <IconButton
+                  size="small"
+                  onClick={handleOpenMermaidDialog}
+                  aria-label="View architecture diagram"
+                  disabled={isStreaming || lastPlanMermaidCode === null}
+                >
+                  <AccountTreeOutlinedIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+
             <Tooltip title="Export">
               <span>
                 <IconButton
@@ -1616,6 +1744,7 @@ function ChatPage() {
                     expandedIds={expandedIds}
                     onToggleCard={handleToggleCard}
                     onDelete={handleDeleteMessage}
+                    onCopy={handleCopyMessage}
                     onFeedback={handleMessageFeedback}
                     selectionMode={selectionMode}
                     selected={selectedMessageIds.has(messageId)}
@@ -1646,6 +1775,7 @@ function ChatPage() {
                   expandedIds={expandedIds}
                   onToggleCard={handleToggleCard}
                   onDelete={handleDeleteMessage}
+                  onCopy={handleCopyMessage}
                   onFeedback={handleMessageFeedback}
                   selectionMode={selectionMode}
                   leftSelected={selectedMessageIds.has(left.message.id)}
@@ -1787,7 +1917,18 @@ function ChatPage() {
           templateId={promptSettings.templateId}
           onApply={handleApplyPrompt}
         />
+
+        <MermaidViewerDialog
+          open={isMermaidDialogOpen}
+          onClose={handleCloseMermaidDialog}
+          code={lastPlanMermaidCode}
+        />
       </Container>
+
+      <ScrollToBottomButton
+        visible={isScrolledUp}
+        onClick={handleScrollToBottom}
+      />
     </>
   );
 }

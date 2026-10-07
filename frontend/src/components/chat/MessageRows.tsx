@@ -7,9 +7,10 @@
 // a compare pair row, but it does not own any application state beyond
 // the ephemeral inline editor state for user messages. All other state
 // (expandedIds, search query flag, toggle handler, delete handler,
-// selection mode flag, per-message selected flag, selection toggle
-// handler, per-message export trigger, diff mode flag, diff mode toggle
-// handler, feedback handler) is passed in as props by ChatPage.
+// copy handler, selection mode flag, per-message selected flag,
+// selection toggle handler, per-message export trigger, diff mode flag,
+// diff mode toggle handler, feedback handler) is passed in as props by
+// ChatPage.
 //
 // The wrapper Box with "flexShrink: 0" is part of each row so the
 // single-scroll feed contract continues to hold: an expanded card grows
@@ -46,6 +47,15 @@
 //   - The inline editor owns its own state (isEditing, editValue). It is
 //     never persisted and never lifted into ChatPage.
 //
+// Copy buttons:
+//   - User messages render a "Copy request" action inside the hover
+//     action row. It copies the raw user content as plain text.
+//   - Finished assistant messages render a "Copy as Markdown" action in
+//     the same bottom row as the per-message export trigger. The
+//     Markdown rendering is produced by the parent (ChatPage) via
+//     normalizeAssistantContentForHistory; this module only forwards the
+//     click through onCopy(id).
+//
 // Navigation rail (chatNavigation):
 //   - Each top-level row wrapper carries a stable DOM id derived from
 //     the message id via anchorDomId(). ChatNavRail uses these ids to
@@ -68,6 +78,7 @@ import {
   Tooltip,
 } from '@mui/material';
 import type { ChangeEvent, ReactNode } from 'react';
+import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -91,6 +102,10 @@ interface MessageSideContentProps {
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
   onDelete: (id: string) => void;
+  // Copies the message to the system clipboard. The interpretation of
+  // the payload (plain text vs Markdown) is decided by the parent based
+  // on the message role.
+  onCopy: (id: string) => void;
   // Feedback: forwards a per-message rating change to ChatPage.
   // Internal values are 'saved' (thumbs up), 'dismissed' (thumbs down)
   // and undefined (no rating).
@@ -138,6 +153,9 @@ interface MessageSideContentProps {
 // content, and the content shifts right. A per-message export trigger
 // is rendered below every finished assistant response unless the app is
 // already in selection mode.
+// A copy button is rendered for every user request (in the hover action
+// row, alongside Edit / Delete / Retry) and for every finished assistant
+// response (in the bottom row, alongside the export trigger).
 //
 // Inline edit (user only): clicking the Edit icon swaps the message
 // bubble for a TextField with Cancel / Send buttons. Escape cancels,
@@ -150,6 +168,7 @@ export const MessageSideContent = memo(function MessageSideContent({
   expandedIds,
   onToggleCard,
   onDelete,
+  onCopy,
   onFeedback,
   selectionMode,
   selected,
@@ -328,13 +347,26 @@ export const MessageSideContent = memo(function MessageSideContent({
     !selectionMode &&
     !isEditing;
 
-  const showExportButton =
+  // Copy for user requests: rendered in the hover action row.
+  const showCopyRequestButton =
+    isUserMessage &&
+    message.content.length > 0 &&
+    !selectionMode &&
+    !isEditing;
+
+  // The assistant footer row hosts both the copy-as-Markdown trigger and
+  // the per-message export trigger. It is shown for every finished
+  // assistant response and hidden in selection mode.
+  const showAssistantFooter =
     message.role === 'assistant' &&
     !message.isStreaming &&
     !selectionMode;
 
   const showActionRow =
-    showDeleteButton || showEditButton || showRetryButton;
+    showDeleteButton ||
+    showEditButton ||
+    showRetryButton ||
+    showCopyRequestButton;
 
   return (
     <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
@@ -379,8 +411,24 @@ export const MessageSideContent = memo(function MessageSideContent({
             canRegenerate={hasPair && !anyStreaming}
           />
         ) : null}
-        {showExportButton ? (
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 0.5 }}>
+        {showAssistantFooter ? (
+          <Box
+            sx={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: 0.5,
+              mt: 0.5,
+            }}
+          >
+            <Tooltip title="Copy as Markdown">
+              <IconButton
+                size="small"
+                onClick={() => onCopy(message.id)}
+                aria-label="Copy as Markdown"
+              >
+                <ContentCopyOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
             <Tooltip title="Export this message">
               <IconButton
                 size="small"
@@ -406,6 +454,17 @@ export const MessageSideContent = memo(function MessageSideContent({
               zIndex: 2,
             }}
           >
+            {showCopyRequestButton ? (
+              <Tooltip title="Copy request">
+                <IconButton
+                  size="small"
+                  onClick={() => onCopy(message.id)}
+                  aria-label="Copy request"
+                >
+                  <ContentCopyOutlinedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            ) : null}
             {showRetryButton ? (
               <Tooltip
                 title={
@@ -468,6 +527,7 @@ interface SingleMessageRowProps {
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
   onDelete: (id: string) => void;
+  onCopy: (id: string) => void;
   onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
   selectionMode: boolean;
   selected: boolean;
@@ -491,6 +551,7 @@ export const SingleMessageRow = memo(function SingleMessageRow({
   expandedIds,
   onToggleCard,
   onDelete,
+  onCopy,
   onFeedback,
   selectionMode,
   selected,
@@ -516,6 +577,7 @@ export const SingleMessageRow = memo(function SingleMessageRow({
         expandedIds={expandedIds}
         onToggleCard={onToggleCard}
         onDelete={onDelete}
+        onCopy={onCopy}
         onFeedback={onFeedback}
         selectionMode={selectionMode}
         selected={selected}
@@ -538,6 +600,7 @@ interface ComparePairRowProps {
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
   onDelete: (id: string) => void;
+  onCopy: (id: string) => void;
   onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
   selectionMode: boolean;
   leftSelected: boolean;
@@ -577,6 +640,7 @@ export const ComparePairRow = memo(function ComparePairRow({
   expandedIds,
   onToggleCard,
   onDelete,
+  onCopy,
   onFeedback,
   selectionMode,
   leftSelected,
@@ -677,6 +741,7 @@ export const ComparePairRow = memo(function ComparePairRow({
             expandedIds={expandedIds}
             onToggleCard={onToggleCard}
             onDelete={onDelete}
+            onCopy={onCopy}
             onFeedback={onFeedback}
             selectionMode={selectionMode}
             selected={leftSelected}
@@ -697,6 +762,7 @@ export const ComparePairRow = memo(function ComparePairRow({
             expandedIds={expandedIds}
             onToggleCard={onToggleCard}
             onDelete={onDelete}
+            onCopy={onCopy}
             onFeedback={onFeedback}
             selectionMode={selectionMode}
             selected={rightSelected}
