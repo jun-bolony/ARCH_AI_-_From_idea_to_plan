@@ -1,44 +1,81 @@
 // frontend/src/components/chat/FilterSidebar.tsx
 //
-// Left-hand filter panel for the chat feed. The panel is a purely
-// presentational MUI Drawer: it owns no application state and does
-// not touch messages, sessionStorage or the API conversation.
-// Filters are applied by ChatPage to the rendered rows; hiding a
-// turn hides both the user request and every assistant reply that
-// belongs to it.
+// Left-hand filter panel for the chat feed. The panel is an INLINE
+// flex sidebar: it participates in the same visual layer as the chat
+// (no overlay, no backdrop, no portal) and pushes the feed to the
+// right by its own width while open. The chat remains fully
+// interactive while the panel is open, so the user can keep reading,
+// copying, streaming or interacting with any control without being
+// forced to close the filters first.
+//
+// The panel owns no application state and does not touch messages,
+// sessionStorage or the API conversation. Filters are applied by
+// ChatPage to the rendered rows; hiding a turn hides both the user
+// request and every assistant reply that belongs to it.
 //
 // The panel is closed automatically when a new stream starts so that
 // an in-flight response is never hidden by a stale filter.
 //
+// Animation contract:
+//   - The OUTER Box owns the animated width (open ? panelWidth : 0).
+//     Animating the outer width shifts the surrounding flex layout
+//     smoothly and reversibly.
+//   - The INNER Box owns a FIXED width so the panel content does not
+//     reflow while the outer width animates; the outer Box clips any
+//     overflow.
+//   - Both boxes share the same breakpoint map so the closed -> open
+//     transition lands exactly on the visible panel width.
+//   - visibility follows `open` without a transition: while collapsed
+//     the panel is removed from the tab order and from assistive
+//     technologies, which keeps keyboard navigation clean.
+//
 // Controls:
 //   - Feedback radio group (any / liked / disliked / unrated)
+//   - Kind radio group (any / plan / answer)
 //   - Mode radio group (any / single / compare)
 //   - Integrity radio group (any / complete / orphaned)
 //   - Model checkbox list (only models actually present in the
 //     session are offered)
-//   - Min / max total tokens per turn (numeric text fields)
+//   - Total tokens per turn: dual-range slider with a histogram and
+//     precise Min / Max text fields
+//   - Max latency per turn (ms): dual-range slider with a histogram
+//     and precise Min / Max text fields
 //   - Footer with a "X / Y turns" counter and a Reset button
+//
+// The two range sliders use RangeFilterControl, which is a purely
+// presentational component. The parent-side handlers below MUST
+// forward both edges of the range in a SINGLE onChange call:
+// RangeFilterControl already delivers them atomically through
+// onRangeChange, and the whole point of that contract is that the
+// FilterSidebar never issues two setState calls that could race each
+// other through a stale filters closure.
+//
+// Bounds for each slider are derived from the tokenValues /
+// latencyValues arrays supplied by ChatPage (one number per visible
+// conversation turn), with a floor of 1000 so an empty or tiny
+// session still yields a usable slider.
 
+import { useMemo } from 'react';
 import {
   Box,
   Button,
   Checkbox,
   Divider,
-  Drawer,
   FormControlLabel,
   FormGroup,
   IconButton,
   Radio,
   RadioGroup,
-  TextField,
   Typography,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
+import RangeFilterControl from './RangeFilterControl';
 import type {
   ChatFilters,
   FeedbackFilter,
   IntegrityFilter,
+  KindFilter,
   ModeFilter,
 } from '../../utils/chatFilters';
 import { DEFAULT_FILTERS } from '../../utils/chatFilters';
@@ -56,7 +93,18 @@ interface FilterSidebarProps {
   resultCount: number;
   // Total number of conversation turns in the session.
   totalCount: number;
+  // Per-turn total token values (only turns with metrics contribute).
+  // Drives both the bounds and the histogram of the tokens slider.
+  tokenValues: number[];
+  // Per-turn max latency values in milliseconds (only turns with
+  // metrics contribute). Drives both the bounds and the histogram of
+  // the latency slider.
+  latencyValues: number[];
 }
+
+// Lower bound used when computing the slider upper bound. Guarantees
+// a usable slider even for an empty or tiny session.
+const SLIDER_BOUND_FLOOR = 1000;
 
 function FilterSidebar({
   open,
@@ -66,9 +114,15 @@ function FilterSidebar({
   availableModels,
   resultCount,
   totalCount,
+  tokenValues,
+  latencyValues,
 }: FilterSidebarProps) {
   const handleFeedbackChange = (value: FeedbackFilter): void => {
     onChange({ ...filters, feedback: value });
+  };
+
+  const handleKindChange = (value: KindFilter): void => {
+    onChange({ ...filters, kind: value });
   };
 
   const handleModeChange = (value: ModeFilter): void => {
@@ -86,42 +140,74 @@ function FilterSidebar({
     onChange({ ...filters, models: nextModels });
   };
 
-  const handleMinTokensChange = (raw: string): void => {
-    if (raw === '') {
-      onChange({ ...filters, minTokens: null });
-      return;
-    }
-    const parsed = Number(raw);
-    onChange({
-      ...filters,
-      minTokens: Number.isFinite(parsed) && parsed >= 0 ? parsed : null,
-    });
+  // Single atomic handler per range slider. Forwarding both edges in
+  // ONE onChange call is what guarantees the min edge can never be
+  // clobbered by the max edge inside a stale filters closure.
+  const handleTokensRangeChange = (
+    min: number | null,
+    max: number | null,
+  ): void => {
+    onChange({ ...filters, minTokens: min, maxTokens: max });
   };
 
-  const handleMaxTokensChange = (raw: string): void => {
-    if (raw === '') {
-      onChange({ ...filters, maxTokens: null });
-      return;
-    }
-    const parsed = Number(raw);
-    onChange({
-      ...filters,
-      maxTokens: Number.isFinite(parsed) && parsed >= 0 ? parsed : null,
-    });
+  const handleLatencyRangeChange = (
+    min: number | null,
+    max: number | null,
+  ): void => {
+    onChange({ ...filters, minLatency: min, maxLatency: max });
   };
 
   const handleReset = (): void => {
     onChange({ ...DEFAULT_FILTERS });
   };
 
+  // Slider upper bounds derived from real data with a hard floor, so
+  // an empty session still shows a usable slider instead of a
+  // degenerate zero-width one.
+  const tokenBoundMax = useMemo(
+    () => Math.max(SLIDER_BOUND_FLOOR, ...tokenValues),
+    [tokenValues],
+  );
+  const latencyBoundMax = useMemo(
+    () => Math.max(SLIDER_BOUND_FLOOR, ...latencyValues),
+    [latencyValues],
+  );
+
   return (
-    <Drawer anchor="left" open={open} onClose={onClose}>
+    <Box
+      sx={{
+        // Animated shell: the width drives the layout shift of the
+        // sibling feed. overflow: hidden clips the inner content so
+        // the panel appears to slide in from the left edge.
+        width: open ? { xs: '85vw', sm: 340 } : 0,
+        flexShrink: 0,
+        height: '100%',
+        overflow: 'hidden',
+        // Keep the collapsed panel out of the tab order and away from
+        // screen readers. This is intentionally NOT transitioned: the
+        // width animation alone handles the visual slide.
+        visibility: open ? 'visible' : 'hidden',
+        transition: (theme) =>
+          theme.transitions.create('width', {
+            duration: theme.transitions.duration.shorter,
+            easing: theme.transitions.easing.easeOut,
+          }),
+      }}
+      aria-hidden={!open}
+    >
       <Box
         sx={{
+          // Fixed-width inner panel. Must mirror the outer open width
+          // so the closed -> open transition lands exactly on the
+          // visible panel. The flex column layout is what Drawer used
+          // to provide.
           width: { xs: '85vw', sm: 340 },
           height: '100%',
           display: 'flex',
           flexDirection: 'column',
+          borderRight: 1,
+          borderColor: 'divider',
+          bgcolor: 'background.paper',
         }}
       >
         <Box
@@ -183,6 +269,36 @@ function FilterSidebar({
                 value="unrated"
                 control={<Radio size="small" />}
                 label="Unrated"
+              />
+            </RadioGroup>
+          </Box>
+
+          <Divider />
+
+          <Box>
+            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+              Kind
+            </Typography>
+            <RadioGroup
+              value={filters.kind}
+              onChange={(event) =>
+                handleKindChange(event.target.value as KindFilter)
+              }
+            >
+              <FormControlLabel
+                value="any"
+                control={<Radio size="small" />}
+                label="Any"
+              />
+              <FormControlLabel
+                value="plan"
+                control={<Radio size="small" />}
+                label="Plan"
+              />
+              <FormControlLabel
+                value="answer"
+                control={<Radio size="small" />}
+                label="Answer"
               />
             </RadioGroup>
           </Box>
@@ -278,31 +394,27 @@ function FilterSidebar({
 
           <Divider />
 
-          <Box>
-            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-              Total tokens per turn
-            </Typography>
-            <Box sx={{ display: 'flex', gap: 1 }}>
-              <TextField
-                size="small"
-                type="number"
-                label="Min"
-                value={filters.minTokens ?? ''}
-                onChange={(event) => handleMinTokensChange(event.target.value)}
-                slotProps={{ htmlInput: { min: 0 } }}
-                fullWidth
-              />
-              <TextField
-                size="small"
-                type="number"
-                label="Max"
-                value={filters.maxTokens ?? ''}
-                onChange={(event) => handleMaxTokensChange(event.target.value)}
-                slotProps={{ htmlInput: { min: 0 } }}
-                fullWidth
-              />
-            </Box>
-          </Box>
+          <RangeFilterControl
+            label="Total tokens per turn"
+            boundMin={0}
+            boundMax={tokenBoundMax}
+            minValue={filters.minTokens}
+            maxValue={filters.maxTokens}
+            onRangeChange={handleTokensRangeChange}
+            histogramValues={tokenValues}
+          />
+
+          <Divider />
+
+          <RangeFilterControl
+            label="Max latency per turn (ms)"
+            boundMin={0}
+            boundMax={latencyBoundMax}
+            minValue={filters.minLatency}
+            maxValue={filters.maxLatency}
+            onRangeChange={handleLatencyRangeChange}
+            histogramValues={latencyValues}
+          />
         </Box>
 
         <Divider />
@@ -328,7 +440,7 @@ function FilterSidebar({
           </Button>
         </Box>
       </Box>
-    </Drawer>
+    </Box>
   );
 }
 

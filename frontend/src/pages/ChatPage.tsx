@@ -62,10 +62,15 @@
 //   - In selection mode ChatInput is replaced by a Back / Export pair.
 //   - selectionMode / selectedMessageIds are ephemeral.
 //
-// Filter sidebar:
-//   - A left-hand MUI Drawer exposes turn-level filters. Filtering is
-//     purely visual: hidden turns are removed from visibleRows but
-//     never from UIMessage[] or sessionStorage.
+// Filter sidebar (inline flex panel):
+//   - The filter sidebar is rendered as an INLINE flex sibling of the
+//     feed, inside the same horizontal flex container that holds the
+//     page's Container. It is NOT a Drawer overlay: opening it shifts
+//     the feed to the right by its own width and leaves the feed fully
+//     interactive while open. The header filter icon toggles the
+//     panel: clicking it while the panel is open closes it again.
+//     Filtering itself is purely visual: hidden turns are removed from
+//     visibleRows but never from UIMessage[] or sessionStorage.
 //
 // History normalization:
 //   - Assistant messages are normalized to a clean human-readable form
@@ -165,6 +170,40 @@
 //     session (lastPlanMermaidCode === null), matching the gating of
 //     the "Last plan as ..." export items.
 //
+// Auto-scroll policy (post-Stage 15 refinement):
+//   - The feed NEVER scrolls on unrelated state changes (rating a
+//     message, deleting a message, toggling a plan card, changing the
+//     search query, opening a dialog, and so on). It scrolls ONLY in
+//     three specific situations:
+//       1. On initial mount, and immediately after a session import,
+//          the feed jumps to the very bottom so the user sees the
+//          latest messages. Both jumps happen before paint (they are
+//          driven by a useLayoutEffect), so no flicker of the top of
+//          the feed is ever visible.
+//       2. While a stream is actively producing output, the feed
+//          keeps the USER REQUEST of the streaming turn at the top of
+//          the viewport (block: 'start', behavior: 'auto'). This
+//          mirrors the navigation-rail behavior: the request stays
+//          pinned at the top, and the response grows in place below
+//          it.
+//       3. The moment a stream finishes, the feed smooth-scrolls to
+//          the USER REQUEST of the turn that just finished
+//          (block: 'start', behavior: 'smooth'), so the user lands on
+//          the same anchor the streaming pass was already targeting.
+//   - The target is always the USER REQUEST of the relevant turn, not
+//     the streaming message itself and not the bottom of the feed.
+//     The request id is resolved through turnInfoByMessage (the same
+//     structure the regenerate / retry / edit handlers rely on), so
+//     orphaned-answer turns gracefully fall back to the assistant
+//     message itself.
+//   - Regenerate and edit are deliberately covered by this policy:
+//     they start a fresh stream into a specific (often older) message
+//     id, and the user should be taken to that request - not yanked
+//     to the very bottom of the session.
+//   - The effect that drives all of this is a useLayoutEffect so that
+//     the mount-time and import-time jumps to the bottom land before
+//     the browser paints the first frame of the feed.
+//
 // MUI v9 notes:
 //   - TextField uses slotProps.htmlInput / slotProps.input.
 //   - System layout props go through sx.
@@ -172,7 +211,14 @@
 //
 // React 19 note:
 //   - The global "JSX" namespace is gone; use explicit ReactNode types.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ChangeEvent } from 'react';
 import {
   Alert,
@@ -238,7 +284,7 @@ import type {
   TokenUsage,
   UIMessage,
 } from '../types/chat';
-import { buildNavAnchors } from '../utils/chatNavigation';
+import { anchorDomId, buildNavAnchors } from '../utils/chatNavigation';
 import { copyToClipboard } from '../utils/clipboard';
 import { planToMermaid } from '../utils/exportFormats';
 import { parseProjectResponse } from '../utils/parseProjectPlan';
@@ -264,7 +310,10 @@ import {
   isFiltersActive,
   mapMessagesToTurns,
 } from '../utils/chatFilters';
-import type { ChatFilters } from '../utils/chatFilters';
+import type {
+  ChatFilters,
+  ParsedMessageKind,
+} from '../utils/chatFilters';
 import type { ImportResult } from '../utils/importFormats';
 import {
   DEFAULT_COMPARE_MODEL_A,
@@ -276,10 +325,11 @@ import {
 } from './chatPageHelpers';
 import type { RenderedMessage, RenderRow } from './chatPageHelpers';
 
-// Per-turn pairing info used by the regenerate / retry / edit handlers.
-// Each message id (both user and assistant) maps to the turn it belongs
-// to, exposing the turn's user id (or null when the turn is an orphaned
-// answer) and the list of assistant ids in that turn (in feed order).
+// Per-turn pairing info used by the regenerate / retry / edit handlers
+// and by the auto-scroll effect. Each message id (both user and
+// assistant) maps to the turn it belongs to, exposing the turn's user
+// id (or null when the turn is an orphaned answer) and the list of
+// assistant ids in that turn (in feed order).
 //
 // The map is built from the messages array and the messageId -> turnId
 // map, NOT from the raw ConversationTurn objects. This keeps the page
@@ -326,7 +376,10 @@ function ChatPage() {
   const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(
     new Set(),
   );
-  // Filter sidebar state.
+  // Filter sidebar state. The sidebar is an inline flex panel, so
+  // opening it shifts the feed horizontally instead of overlaying it.
+  // The header icon toggles it: clicking the icon while the panel is
+  // open closes it again.
   const [filters, setFilters] = useState<ChatFilters>(() => ({
     ...DEFAULT_FILTERS,
   }));
@@ -343,16 +396,26 @@ function ChatPage() {
     Map<string, { content: string; parsed: ProjectResponse | null }>
   >(new Map());
 
+  // Tracks which message ids were in the isStreaming state in the
+  // PREVIOUS render. Used by the auto-scroll effect below to detect the
+  // exact moment a stream finishes (transition true -> false) so the
+  // feed only re-scrolls when it actually has to. This ref never feeds
+  // into rendering and is never persisted.
+  const prevStreamingIdsRef = useRef<Set<string>>(new Set());
+
+  // One-shot "jump to the bottom" signal. Initialized to true so the
+  // auto-scroll effect scrolls to the very bottom on the FIRST render
+  // after mount (the initial sessionStorage restore). Set to true again
+  // by applyImportedSession so the same jump runs after a session
+  // import. The auto-scroll effect resets the flag to false once it has
+  // honored it. This is what gives the feed a stable, flicker-free
+  // "always start at the bottom" behavior on reload and on import
+  // without interfering with the streaming-only scroll policy.
+  const pendingScrollToBottomRef = useRef(true);
+
   // Tracks whether the feed is scrolled away from its bottom edge.
   // Drives the visibility of the floating scroll-to-bottom button.
   const isScrolledUp = useScrolledUp(scrollContainerRef);
-
-  useEffect(() => {
-    const container = scrollContainerRef.current;
-    if (container) {
-      container.scrollTop = container.scrollHeight;
-    }
-  }, [messages]);
 
   // Persist the chat history to sessionStorage on every settled change.
   // Persistence is skipped while a response is streaming.
@@ -435,8 +498,11 @@ function ChatPage() {
 
   // --- Filter sidebar handlers ------------------------------------------
 
-  const handleOpenFilters = useCallback((): void => {
-    setIsFilterSidebarOpen(true);
+  // The header filter icon toggles the inline panel: clicking it while
+  // the panel is open closes it again. The Close button inside the
+  // panel uses handleCloseFilters and always closes.
+  const handleToggleFilters = useCallback((): void => {
+    setIsFilterSidebarOpen((prev) => !prev);
   }, []);
 
   const handleCloseFilters = useCallback((): void => {
@@ -586,6 +652,13 @@ function ChatPage() {
   // --- Import handlers --------------------------------------------------
 
   const applyImportedSession = useCallback((result: ImportResult): void => {
+    // Mark the next commit as a "jump to the bottom" pass. The
+    // auto-scroll effect will honor this flag before applying its
+    // streaming heuristic, so the user always lands at the very bottom
+    // of the freshly imported feed. The flag is set BEFORE setMessages
+    // so the effect sees it on the same commit that carries the new
+    // message array.
+    pendingScrollToBottomRef.current = true;
     setMessages(result.messages);
     setExpandedIds(new Set());
     setSearchQuery('');
@@ -930,9 +1003,20 @@ function ChatPage() {
   //
   // The sidebar filters are applied to conversation turns, not to
   // individual messages.
+  //
+  // The parsed kind for each assistant message is sourced from the
+  // renderedMessages parse cache above, so the turn builder never has
+  // to parse raw assistant content itself. This keeps the single-parse
+  // guarantee of the page intact even when the kind filter is in use.
   const conversationTurns = useMemo(
-    () => computeConversationTurns(messages),
-    [messages],
+    () => {
+      const parsedKinds = new Map<string, ParsedMessageKind>();
+      for (const entry of renderedMessages) {
+        parsedKinds.set(entry.message.id, entry.parsed?.kind ?? null);
+      }
+      return computeConversationTurns(messages, parsedKinds);
+    },
+    [messages, renderedMessages],
   );
 
   const messageToTurnMap = useMemo(
@@ -941,7 +1025,7 @@ function ChatPage() {
   );
 
   // Per-message turn info. Used by the regenerate / retry / edit
-  // handlers and by computeHasPair below.
+  // handlers, by computeHasPair below, and by the auto-scroll effect.
   //
   // The map is built directly from the messages array plus the
   // messageId -> turnId map, rather than from the raw ConversationTurn
@@ -1028,6 +1112,142 @@ function ChatPage() {
     [turnInfoByMessage],
   );
 
+  // --- Auto-scroll effect ------------------------------------------------
+  //
+  // The feed must scroll ONLY in three specific situations:
+  //
+  //   1. On initial mount, and immediately after a session import, the
+  //      feed jumps to the very bottom so the user sees the latest
+  //      messages. This is driven by pendingScrollToBottomRef, which
+  //      starts as true (mount) and is set back to true by
+  //      applyImportedSession (import).
+  //
+  //   2. While a stream is actively producing output, the feed brings
+  //      the USER REQUEST of the streaming turn to the top of the
+  //      viewport (block: 'start', behavior: 'auto'). This mirrors the
+  //      navigation-rail behavior and keeps the request pinned at the
+  //      top while the response grows in place below it.
+  //
+  //   3. The moment a stream finishes, the feed smooth-scrolls to the
+  //      USER REQUEST of the turn that just finished
+  //      (block: 'start', behavior: 'smooth').
+  //
+  // Any other message mutation (rating a message, deleting a message,
+  // toggling a plan card, opening a dialog, changing the search query,
+  // ...) leaves the scroll position untouched. That is what removes
+  // the spurious "jump to the bottom" the feed used to perform on
+  // every feedback / delete / edit / regenerate change.
+  //
+  // The effect is a useLayoutEffect so both the mount-time jump and the
+  // import-time jump land BEFORE the browser paints, eliminating any
+  // one-frame flash of the top of the feed.
+  //
+  // The target of cases 2 and 3 is resolved through turnInfoByMessage
+  // (the same structure the regenerate / retry / edit handlers rely
+  // on), so orphaned-answer turns gracefully fall back to the assistant
+  // message itself. For compare pairs both sides share a single DOM
+  // row anchored to the left assistant, and the user request is its
+  // own single row, so the request anchor is unambiguous.
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+
+    const currentStreamingIds = new Set<string>();
+    for (const message of messages) {
+      if (message.isStreaming) {
+        currentStreamingIds.add(message.id);
+      }
+    }
+
+    const prevStreamingIds = prevStreamingIdsRef.current;
+    prevStreamingIdsRef.current = currentStreamingIds;
+
+    // Priority 1: pending scroll-to-bottom (initial mount or import).
+    // Honor the flag before classifying the update, then clear it so
+    // the next pass falls through to the streaming heuristic.
+    if (pendingScrollToBottomRef.current) {
+      pendingScrollToBottomRef.current = false;
+      container.scrollTop = container.scrollHeight;
+      return;
+    }
+
+    // Resolves a message id to the DOM anchor of the row that should be
+    // scrolled into view. For a compare pair the anchor lives on the
+    // first message of the pair (the row id in MessageRows is
+    // anchorDomId(left.message.id)), so we collapse to the first
+    // message with the same comparePairId.
+    const resolveAnchorId = (messageId: string): string | null => {
+      const message = messages.find((m) => m.id === messageId);
+      if (!message) {
+        return null;
+      }
+      if (message.comparePairId) {
+        const firstInPair = messages.find(
+          (m) => m.comparePairId === message.comparePairId,
+        );
+        return firstInPair ? firstInPair.id : message.id;
+      }
+      return message.id;
+    };
+
+    // Resolves a message id to the id of the user request of its turn,
+    // falling back to the message itself when the turn is an orphaned
+    // answer (no user in the turn).
+    const resolveRequestId = (messageId: string): string => {
+      const info = turnInfoByMessage.get(messageId);
+      return info?.userId ?? messageId;
+    };
+
+    // Case 1: a stream is currently in progress. Pin the user request
+    // of the streaming turn at the top of the viewport.
+    if (currentStreamingIds.size > 0) {
+      const firstStreamingId = Array.from(currentStreamingIds)[0];
+      if (firstStreamingId) {
+        const requestId = resolveRequestId(firstStreamingId);
+        const anchorId = resolveAnchorId(requestId);
+        if (anchorId) {
+          const element = document.getElementById(anchorDomId(anchorId));
+          if (element) {
+            element.scrollIntoView({ behavior: 'auto', block: 'start' });
+          }
+        }
+      }
+      return;
+    }
+
+    // Case 2: a stream just finished in this render.
+    const justFinishedIds: string[] = [];
+    for (const id of prevStreamingIds) {
+      if (!currentStreamingIds.has(id) && messages.some((m) => m.id === id)) {
+        justFinishedIds.push(id);
+      }
+    }
+
+    if (justFinishedIds.length === 0) {
+      // Case 3: no streaming and nothing finished. Do not scroll.
+      return;
+    }
+
+    const firstFinishedId = justFinishedIds[0];
+    if (!firstFinishedId) {
+      return;
+    }
+    const requestId = resolveRequestId(firstFinishedId);
+    const anchorId = resolveAnchorId(requestId);
+    if (!anchorId) {
+      return;
+    }
+    const element = document.getElementById(anchorDomId(anchorId));
+    if (!element) {
+      return;
+    }
+    element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [messages, turnInfoByMessage]);
+
+  // --- End auto-scroll effect --------------------------------------------
+
   const filtersActive = isFiltersActive(filters);
   const activeFilterCount = countActiveFilters(filters);
 
@@ -1062,6 +1282,30 @@ function ChatPage() {
     }
     return Array.from(set);
   }, [messages]);
+
+  // Raw per-turn numeric series used by the two range filter sliders.
+  // Both arrays include only turns that actually carry the relevant
+  // metric, so the histogram reflects the real distribution instead of
+  // being flattened by a pile of zeroes.
+  const tokenValues = useMemo<number[]>(() => {
+    const values: number[] = [];
+    for (const turn of conversationTurns) {
+      if (turn.totalTokens > 0) {
+        values.push(turn.totalTokens);
+      }
+    }
+    return values;
+  }, [conversationTurns]);
+
+  const latencyValues = useMemo<number[]>(() => {
+    const values: number[] = [];
+    for (const turn of conversationTurns) {
+      if (turn.maxLatencyMs !== null && turn.maxLatencyMs > 0) {
+        values.push(turn.maxLatencyMs);
+      }
+    }
+    return values;
+  }, [conversationTurns]);
 
   const filterResultCount =
     visibleTurnIds !== null
@@ -1445,388 +1689,13 @@ function ChatPage() {
         onNavigate={handleNavigateAnchor}
         visible={navRailVisible}
       />
-      <Container
-        maxWidth="md"
+      <Box
         sx={{
-          height: '100%',
           display: 'flex',
-          flexDirection: 'column',
-          py: 2,
-          gap: 2,
+          height: '100%',
+          minHeight: 0,
         }}
       >
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 2,
-            flexWrap: 'wrap',
-          }}
-        >
-          <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>
-            AI Project Architect
-          </Typography>
-
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 1.5,
-              flexWrap: 'wrap',
-            }}
-          >
-            <TextField
-              size="small"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search session"
-              slotProps={{
-                htmlInput: { 'aria-label': 'Search session' },
-                input: {
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon fontSize="small" />
-                    </InputAdornment>
-                  ),
-                },
-              }}
-              sx={{ minWidth: 220 }}
-            />
-
-            <Tooltip title="Filters">
-              <span>
-                <Badge badgeContent={activeFilterCount} color="primary">
-                  <IconButton
-                    size="small"
-                    onClick={handleOpenFilters}
-                    aria-label="Open filters"
-                    disabled={isStreaming}
-                  >
-                    <FilterListIcon fontSize="small" />
-                  </IconButton>
-                </Badge>
-              </span>
-            </Tooltip>
-
-            {planIds.length > 0 ? (
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={
-                  allPlansExpanded ? <UnfoldLessIcon /> : <UnfoldMoreIcon />
-                }
-                onClick={handleToggleAll}
-                disabled={isStreaming}
-              >
-                {allPlansExpanded ? 'Collapse all' : 'Expand all'}
-              </Button>
-            ) : null}
-
-            <FormControlLabel
-              control={
-                <Switch
-                  size="small"
-                  checked={compareMode}
-                  onChange={handleCompareModeChange}
-                  disabled={isStreaming}
-                />
-              }
-              label="Compare"
-            />
-
-            {compareMode ? (
-              <>
-                <FormControl size="small" sx={{ minWidth: 200 }}>
-                  <InputLabel id="compare-model-a-label">Model A</InputLabel>
-                  <Select
-                    labelId="compare-model-a-label"
-                    id="compare-model-a-select"
-                    value={compareModelA}
-                    label="Model A"
-                    onChange={(event) => setCompareModelA(event.target.value)}
-                    disabled={isStreaming}
-                  >
-                    {AVAILABLE_MODELS.map((option) => (
-                      <MenuItem key={option.value} value={option.value}>
-                        {option.label}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-
-                <FormControl size="small" sx={{ minWidth: 200 }}>
-                  <InputLabel id="compare-model-b-label">Model B</InputLabel>
-                  <Select
-                    labelId="compare-model-b-label"
-                    id="compare-model-b-select"
-                    value={compareModelB}
-                    label="Model B"
-                    onChange={(event) => setCompareModelB(event.target.value)}
-                    disabled={isStreaming}
-                  >
-                    {AVAILABLE_MODELS.map((option) => (
-                      <MenuItem key={option.value} value={option.value}>
-                        {option.label}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              </>
-            ) : (
-              <FormControl size="small" sx={{ minWidth: 240 }}>
-                <InputLabel id="model-select-label">Model</InputLabel>
-                <Select
-                  labelId="model-select-label"
-                  id="model-select"
-                  value={selectedModel}
-                  label="Model"
-                  onChange={handleModelChange}
-                  disabled={isStreaming}
-                >
-                  {AVAILABLE_MODELS.map((option) => (
-                    <MenuItem key={option.value} value={option.value}>
-                      {option.label}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            )}
-
-            {isStreaming ? (
-              <Button
-                size="small"
-                variant="contained"
-                color="error"
-                startIcon={<StopCircleOutlinedIcon />}
-                onClick={handleStop}
-                aria-label="Stop generating response"
-              >
-                Stop
-              </Button>
-            ) : null}
-
-            <Tooltip
-              title={
-                lastPlanMermaidCode
-                  ? 'View architecture diagram'
-                  : 'No plan available to visualize'
-              }
-            >
-              <span>
-                <IconButton
-                  size="small"
-                  onClick={handleOpenMermaidDialog}
-                  aria-label="View architecture diagram"
-                  disabled={isStreaming || lastPlanMermaidCode === null}
-                >
-                  <AccountTreeOutlinedIcon fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
-
-            <Tooltip title="Export">
-              <span>
-                <IconButton
-                  size="small"
-                  onClick={handleMainExportClick}
-                  aria-label="Start export selection"
-                  disabled={isStreaming || messages.length === 0}
-                >
-                  <DownloadOutlinedIcon fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
-
-            <ImportMenu
-              disabled={isStreaming}
-              onImport={handleImport}
-              onImportError={setErrorMessage}
-            />
-
-            <Tooltip title="System prompt">
-              <span>
-                <IconButton
-                  size="small"
-                  onClick={handleOpenPromptDialog}
-                  aria-label="Open system prompt settings"
-                  disabled={isStreaming}
-                >
-                  <TuneIcon fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
-
-            <Button
-              size="small"
-              variant="outlined"
-              color="error"
-              startIcon={<DeleteOutlinedIcon />}
-              onClick={handleOpenClearDialog}
-              disabled={!canClearHistory}
-            >
-              Clear history
-            </Button>
-          </Box>
-        </Box>
-
-        <Alert
-          severity="info"
-          icon={<LockOutlinedIcon fontSize="small" />}
-          variant="outlined"
-          sx={{ py: 0.25 }}
-        >
-          Your data is stored only in this browser tab.
-        </Alert>
-
-        {sessionStats ? (
-          <SessionDashboard
-            stats={sessionStats}
-            personalized={preferenceProfile.ready}
-          />
-        ) : null}
-
-        <Paper
-          ref={scrollContainerRef}
-          elevation={0}
-          variant="outlined"
-          sx={{
-            flex: 1,
-            minHeight: 0,
-            overflowY: 'auto',
-            p: 2,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 2,
-            bgcolor: 'background.default',
-          }}
-        >
-          {messages.length === 0 ? (
-            <Box
-              sx={{
-                flex: 1,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                textAlign: 'center',
-                px: 2,
-              }}
-            >
-              <Typography variant="body1" color="text.secondary">
-                Describe your project idea to receive a structured development
-                plan, or ask a technical question.
-              </Typography>
-            </Box>
-          ) : visibleRows.length === 0 ? (
-            <Box
-              sx={{
-                flex: 1,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                textAlign: 'center',
-                px: 2,
-              }}
-            >
-              <Typography variant="body1" color="text.secondary">
-                No messages match your search or filters.
-              </Typography>
-            </Box>
-          ) : (
-            visibleRows.map((row) => {
-              if (row.sides.length === 1) {
-                const messageId = row.sides[0].message.id;
-                return (
-                  <SingleMessageRow
-                    key={row.key}
-                    side={row.sides[0]}
-                    isSearching={isSearching}
-                    expandedIds={expandedIds}
-                    onToggleCard={handleToggleCard}
-                    onDelete={handleDeleteMessage}
-                    onCopy={handleCopyMessage}
-                    onFeedback={handleMessageFeedback}
-                    selectionMode={selectionMode}
-                    selected={selectedMessageIds.has(messageId)}
-                    onToggleSelected={handleToggleSelected}
-                    onStartSelectionExport={handleStartSelectionExport}
-                    hasPair={computeHasPair(row.sides[0].message)}
-                    onRegenerate={handleRegenerate}
-                    onRetryOrphanedUser={handleRetryOrphanedUser}
-                    onEditMessage={handleEditMessage}
-                    anyStreaming={isStreaming}
-                  />
-                );
-              }
-
-              const left = row.sides[0];
-              const right = row.sides[1] ?? row.sides[0];
-              const pairId =
-                left.message.comparePairId ??
-                right.message.comparePairId ??
-                row.key;
-
-              return (
-                <ComparePairRow
-                  key={row.key}
-                  left={left}
-                  right={right}
-                  isSearching={isSearching}
-                  expandedIds={expandedIds}
-                  onToggleCard={handleToggleCard}
-                  onDelete={handleDeleteMessage}
-                  onCopy={handleCopyMessage}
-                  onFeedback={handleMessageFeedback}
-                  selectionMode={selectionMode}
-                  leftSelected={selectedMessageIds.has(left.message.id)}
-                  rightSelected={selectedMessageIds.has(right.message.id)}
-                  onToggleSelected={handleToggleSelected}
-                  onStartSelectionExport={handleStartSelectionExport}
-                  diffModeEnabled={diffModePairs.has(pairId)}
-                  onToggleDiffMode={handleToggleDiffMode}
-                  leftHasPair={computeHasPair(left.message)}
-                  rightHasPair={computeHasPair(right.message)}
-                  onRegenerate={handleRegenerate}
-                  onRetryOrphanedUser={handleRetryOrphanedUser}
-                  onEditMessage={handleEditMessage}
-                  anyStreaming={isStreaming}
-                />
-              );
-            })
-          )}
-        </Paper>
-
-        {selectionMode ? (
-          <Box
-            sx={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 1,
-            }}
-          >
-            <Button
-              variant="outlined"
-              startIcon={<ArrowBackIcon />}
-              onClick={handleExitSelectionMode}
-            >
-              Back
-            </Button>
-            <ExportMenu
-              messages={selectedMessages}
-              onAfterExport={handleExitSelectionMode}
-              onExported={handleExported}
-              variant="button"
-            />
-          </Box>
-        ) : (
-          <ChatInput
-            onSend={handleSend}
-            disabled={isStreaming}
-            onError={setErrorMessage}
-          />
-        )}
-
         <FilterSidebar
           open={isFilterSidebarOpen}
           onClose={handleCloseFilters}
@@ -1835,95 +1704,489 @@ function ChatPage() {
           availableModels={usedModels}
           resultCount={filterResultCount}
           totalCount={conversationTurns.length}
+          tokenValues={tokenValues}
+          latencyValues={latencyValues}
         />
-
-        <ErrorSnackbar
-          open={errorMessage.length > 0}
-          message={errorMessage}
-          onClose={() => setErrorMessage('')}
-        />
-
-        <SuccessSnackbar
-          open={successMessage.length > 0}
-          message={successMessage}
-          onClose={() => setSuccessMessage('')}
-        />
-
-        <Dialog
-          open={isClearDialogOpen}
-          onClose={handleCloseClearDialog}
-          aria-labelledby="clear-history-dialog-title"
-          aria-describedby="clear-history-dialog-description"
+        <Box
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            height: '100%',
+            minHeight: 0,
+          }}
         >
-          <DialogTitle id="clear-history-dialog-title">
-            Clear chat history?
-          </DialogTitle>
-          <DialogContent>
-            <DialogContentText id="clear-history-dialog-description">
-              This will permanently remove all messages in this browser tab.
-              The action cannot be undone.
-            </DialogContentText>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={handleCloseClearDialog}>Cancel</Button>
-            <Button
-              onClick={handleConfirmClear}
-              color="error"
-              variant="contained"
-              autoFocus
+          <Container
+            maxWidth="md"
+            sx={{
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              py: 2,
+              gap: 2,
+            }}
+          >
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 2,
+                flexWrap: 'wrap',
+              }}
             >
-              Clear
-            </Button>
-          </DialogActions>
-        </Dialog>
+              <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>
+                AI Project Architect
+              </Typography>
 
-        <Dialog
-          open={pendingImport !== null}
-          onClose={handleCancelImport}
-          aria-labelledby="import-replace-dialog-title"
-          aria-describedby="import-replace-dialog-description"
-        >
-          <DialogTitle id="import-replace-dialog-title">
-            Replace current session?
-          </DialogTitle>
-          <DialogContent>
-            <DialogContentText id="import-replace-dialog-description">
-              This will replace all messages currently in this browser tab
-              with {pendingImportCount} imported message
-              {pendingImportCount === 1 ? '' : 's'}.
-              {pendingImportIsMarkdown
-                ? ' Markdown import restores text context only; structured plan cards, metrics and compare pairs are not restored.'
-                : ''}
-              {' '}The action cannot be undone.
-            </DialogContentText>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={handleCancelImport}>Cancel</Button>
-            <Button
-              onClick={handleConfirmImport}
-              color="primary"
-              variant="contained"
-              autoFocus
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1.5,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <TextField
+                  size="small"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="Search session"
+                  slotProps={{
+                    htmlInput: { 'aria-label': 'Search session' },
+                    input: {
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <SearchIcon fontSize="small" />
+                        </InputAdornment>
+                      ),
+                    },
+                  }}
+                  sx={{ minWidth: 220 }}
+                />
+
+                <Tooltip title="Toggle filters">
+                  <span>
+                    <Badge badgeContent={activeFilterCount} color="primary">
+                      <IconButton
+                        size="small"
+                        onClick={handleToggleFilters}
+                        aria-label="Toggle filters"
+                        aria-expanded={isFilterSidebarOpen}
+                        disabled={isStreaming}
+                      >
+                        <FilterListIcon fontSize="small" />
+                      </IconButton>
+                    </Badge>
+                  </span>
+                </Tooltip>
+
+                {planIds.length > 0 ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={
+                      allPlansExpanded ? <UnfoldLessIcon /> : <UnfoldMoreIcon />
+                    }
+                    onClick={handleToggleAll}
+                    disabled={isStreaming}
+                  >
+                    {allPlansExpanded ? 'Collapse all' : 'Expand all'}
+                  </Button>
+                ) : null}
+
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={compareMode}
+                      onChange={handleCompareModeChange}
+                      disabled={isStreaming}
+                    />
+                  }
+                  label="Compare"
+                />
+
+                {compareMode ? (
+                  <>
+                    <FormControl size="small" sx={{ minWidth: 200 }}>
+                      <InputLabel id="compare-model-a-label">Model A</InputLabel>
+                      <Select
+                        labelId="compare-model-a-label"
+                        id="compare-model-a-select"
+                        value={compareModelA}
+                        label="Model A"
+                        onChange={(event) => setCompareModelA(event.target.value)}
+                        disabled={isStreaming}
+                      >
+                        {AVAILABLE_MODELS.map((option) => (
+                          <MenuItem key={option.value} value={option.value}>
+                            {option.label}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
+
+                    <FormControl size="small" sx={{ minWidth: 200 }}>
+                      <InputLabel id="compare-model-b-label">Model B</InputLabel>
+                      <Select
+                        labelId="compare-model-b-label"
+                        id="compare-model-b-select"
+                        value={compareModelB}
+                        label="Model B"
+                        onChange={(event) => setCompareModelB(event.target.value)}
+                        disabled={isStreaming}
+                      >
+                        {AVAILABLE_MODELS.map((option) => (
+                          <MenuItem key={option.value} value={option.value}>
+                            {option.label}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
+                  </>
+                ) : (
+                  <FormControl size="small" sx={{ minWidth: 240 }}>
+                    <InputLabel id="model-select-label">Model</InputLabel>
+                    <Select
+                      labelId="model-select-label"
+                      id="model-select"
+                      value={selectedModel}
+                      label="Model"
+                      onChange={handleModelChange}
+                      disabled={isStreaming}
+                    >
+                      {AVAILABLE_MODELS.map((option) => (
+                        <MenuItem key={option.value} value={option.value}>
+                          {option.label}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                )}
+
+                {isStreaming ? (
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="error"
+                    startIcon={<StopCircleOutlinedIcon />}
+                    onClick={handleStop}
+                    aria-label="Stop generating response"
+                  >
+                    Stop
+                  </Button>
+                ) : null}
+
+                <Tooltip
+                  title={
+                    lastPlanMermaidCode
+                      ? 'View architecture diagram'
+                      : 'No plan available to visualize'
+                  }
+                >
+                  <span>
+                    <IconButton
+                      size="small"
+                      onClick={handleOpenMermaidDialog}
+                      aria-label="View architecture diagram"
+                      disabled={isStreaming || lastPlanMermaidCode === null}
+                    >
+                      <AccountTreeOutlinedIcon fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+
+                <Tooltip title="Export">
+                  <span>
+                    <IconButton
+                      size="small"
+                      onClick={handleMainExportClick}
+                      aria-label="Start export selection"
+                      disabled={isStreaming || messages.length === 0}
+                    >
+                      <DownloadOutlinedIcon fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+
+                <ImportMenu
+                  disabled={isStreaming}
+                  onImport={handleImport}
+                  onImportError={setErrorMessage}
+                />
+
+                <Tooltip title="System prompt">
+                  <span>
+                    <IconButton
+                      size="small"
+                      onClick={handleOpenPromptDialog}
+                      aria-label="Open system prompt settings"
+                      disabled={isStreaming}
+                    >
+                      <TuneIcon fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  startIcon={<DeleteOutlinedIcon />}
+                  onClick={handleOpenClearDialog}
+                  disabled={!canClearHistory}
+                >
+                  Clear history
+                </Button>
+              </Box>
+            </Box>
+
+            <Alert
+              severity="info"
+              icon={<LockOutlinedIcon fontSize="small" />}
+              variant="outlined"
+              sx={{ py: 0.25 }}
             >
-              Replace
-            </Button>
-          </DialogActions>
-        </Dialog>
+              Your data is stored only in this browser tab.
+            </Alert>
 
-        <SystemPromptViewer
-          open={isPromptDialogOpen}
-          onClose={handleClosePromptDialog}
-          prompt={promptSettings.prompt}
-          templateId={promptSettings.templateId}
-          onApply={handleApplyPrompt}
-        />
+            {sessionStats ? (
+              <SessionDashboard
+                stats={sessionStats}
+                personalized={preferenceProfile.ready}
+              />
+            ) : null}
 
-        <MermaidViewerDialog
-          open={isMermaidDialogOpen}
-          onClose={handleCloseMermaidDialog}
-          code={lastPlanMermaidCode}
-        />
-      </Container>
+            <Paper
+              ref={scrollContainerRef}
+              elevation={0}
+              variant="outlined"
+              sx={{
+                flex: 1,
+                minHeight: 0,
+                overflowY: 'auto',
+                p: 2,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 2,
+                bgcolor: 'background.default',
+              }}
+            >
+              {messages.length === 0 ? (
+                <Box
+                  sx={{
+                    flex: 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    textAlign: 'center',
+                    px: 2,
+                  }}
+                >
+                  <Typography variant="body1" color="text.secondary">
+                    Describe your project idea to receive a structured development
+                    plan, or ask a technical question.
+                  </Typography>
+                </Box>
+              ) : visibleRows.length === 0 ? (
+                <Box
+                  sx={{
+                    flex: 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    textAlign: 'center',
+                    px: 2,
+                  }}
+                >
+                  <Typography variant="body1" color="text.secondary">
+                    No messages match your search or filters.
+                  </Typography>
+                </Box>
+              ) : (
+                visibleRows.map((row) => {
+                  if (row.sides.length === 1) {
+                    const messageId = row.sides[0].message.id;
+                    return (
+                      <SingleMessageRow
+                        key={row.key}
+                        side={row.sides[0]}
+                        isSearching={isSearching}
+                        expandedIds={expandedIds}
+                        onToggleCard={handleToggleCard}
+                        onDelete={handleDeleteMessage}
+                        onCopy={handleCopyMessage}
+                        onFeedback={handleMessageFeedback}
+                        selectionMode={selectionMode}
+                        selected={selectedMessageIds.has(messageId)}
+                        onToggleSelected={handleToggleSelected}
+                        onStartSelectionExport={handleStartSelectionExport}
+                        hasPair={computeHasPair(row.sides[0].message)}
+                        onRegenerate={handleRegenerate}
+                        onRetryOrphanedUser={handleRetryOrphanedUser}
+                        onEditMessage={handleEditMessage}
+                        anyStreaming={isStreaming}
+                      />
+                    );
+                  }
+
+                  const left = row.sides[0];
+                  const right = row.sides[1] ?? row.sides[0];
+                  const pairId =
+                    left.message.comparePairId ??
+                    right.message.comparePairId ??
+                    row.key;
+
+                  return (
+                    <ComparePairRow
+                      key={row.key}
+                      left={left}
+                      right={right}
+                      isSearching={isSearching}
+                      expandedIds={expandedIds}
+                      onToggleCard={handleToggleCard}
+                      onDelete={handleDeleteMessage}
+                      onCopy={handleCopyMessage}
+                      onFeedback={handleMessageFeedback}
+                      selectionMode={selectionMode}
+                      leftSelected={selectedMessageIds.has(left.message.id)}
+                      rightSelected={selectedMessageIds.has(right.message.id)}
+                      onToggleSelected={handleToggleSelected}
+                      onStartSelectionExport={handleStartSelectionExport}
+                      diffModeEnabled={diffModePairs.has(pairId)}
+                      onToggleDiffMode={handleToggleDiffMode}
+                      leftHasPair={computeHasPair(left.message)}
+                      rightHasPair={computeHasPair(right.message)}
+                      onRegenerate={handleRegenerate}
+                      onRetryOrphanedUser={handleRetryOrphanedUser}
+                      onEditMessage={handleEditMessage}
+                      anyStreaming={isStreaming}
+                    />
+                  );
+                })
+              )}
+            </Paper>
+
+            {selectionMode ? (
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1,
+                }}
+              >
+                <Button
+                  variant="outlined"
+                  startIcon={<ArrowBackIcon />}
+                  onClick={handleExitSelectionMode}
+                >
+                  Back
+                </Button>
+                <ExportMenu
+                  messages={selectedMessages}
+                  onAfterExport={handleExitSelectionMode}
+                  onExported={handleExported}
+                  variant="button"
+                />
+              </Box>
+            ) : (
+              <ChatInput
+                onSend={handleSend}
+                disabled={isStreaming}
+                onError={setErrorMessage}
+              />
+            )}
+
+            <ErrorSnackbar
+              open={errorMessage.length > 0}
+              message={errorMessage}
+              onClose={() => setErrorMessage('')}
+            />
+
+            <SuccessSnackbar
+              open={successMessage.length > 0}
+              message={successMessage}
+              onClose={() => setSuccessMessage('')}
+            />
+
+            <Dialog
+              open={isClearDialogOpen}
+              onClose={handleCloseClearDialog}
+              aria-labelledby="clear-history-dialog-title"
+              aria-describedby="clear-history-dialog-description"
+            >
+              <DialogTitle id="clear-history-dialog-title">
+                Clear chat history?
+              </DialogTitle>
+              <DialogContent>
+                <DialogContentText id="clear-history-dialog-description">
+                  This will permanently remove all messages in this browser tab.
+                  The action cannot be undone.
+                </DialogContentText>
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={handleCloseClearDialog}>Cancel</Button>
+                <Button
+                  onClick={handleConfirmClear}
+                  color="error"
+                  variant="contained"
+                  autoFocus
+                >
+                  Clear
+                </Button>
+              </DialogActions>
+            </Dialog>
+
+            <Dialog
+              open={pendingImport !== null}
+              onClose={handleCancelImport}
+              aria-labelledby="import-replace-dialog-title"
+              aria-describedby="import-replace-dialog-description"
+            >
+              <DialogTitle id="import-replace-dialog-title">
+                Replace current session?
+              </DialogTitle>
+              <DialogContent>
+                <DialogContentText id="import-replace-dialog-description">
+                  This will replace all messages currently in this browser tab
+                  with {pendingImportCount} imported message
+                  {pendingImportCount === 1 ? '' : 's'}.
+                  {pendingImportIsMarkdown
+                    ? ' Markdown import restores text context only; structured plan cards, metrics and compare pairs are not restored.'
+                    : ''}
+                  {' '}The action cannot be undone.
+                </DialogContentText>
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={handleCancelImport}>Cancel</Button>
+                <Button
+                  onClick={handleConfirmImport}
+                  color="primary"
+                  variant="contained"
+                  autoFocus
+                >
+                  Replace
+                </Button>
+              </DialogActions>
+            </Dialog>
+
+            <SystemPromptViewer
+              open={isPromptDialogOpen}
+              onClose={handleClosePromptDialog}
+              prompt={promptSettings.prompt}
+              templateId={promptSettings.templateId}
+              onApply={handleApplyPrompt}
+            />
+
+            <MermaidViewerDialog
+              open={isMermaidDialogOpen}
+              onClose={handleCloseMermaidDialog}
+              code={lastPlanMermaidCode}
+            />
+          </Container>
+        </Box>
+      </Box>
 
       <ScrollToBottomButton
         visible={isScrolledUp}

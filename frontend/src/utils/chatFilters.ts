@@ -18,12 +18,25 @@
 //   - minTokens / maxTokens: inclusive bounds on the total tokens
 //     consumed by every assistant reply in the turn (turns without any
 //     metrics never match when a token bound is set)
+//   - minLatency / maxLatency: inclusive bounds on the MAX latency of
+//     the assistant replies in the turn, in milliseconds. Max (rather
+//     than sum) is used because compare-mode replies stream in
+//     parallel: the wall-clock wait for a turn is the slowest reply,
+//     not the sum of both.
 //   - integrity: 'any' | 'complete' | 'orphaned'
 //       'complete'  -> a turn with both a user request and at least
 //                      one assistant reply that arrived together
 //       'orphaned'  -> a turn that lost its pair, i.e. either a user
 //                      request with no reply, or a reply whose user
 //                      request no longer exists
+//   - kind: 'any' | 'plan' | 'answer'
+//       'plan'   -> a turn that contains at least one assistant reply
+//                   that parsed as a "plan" response
+//       'answer' -> a turn that contains at least one assistant reply
+//                   that parsed as an "answer" response
+//     Kind is derived from the caller-supplied parsedKinds map (built
+//     from ChatPage's parse cache), so this module never parses raw
+//     assistant content itself.
 //
 // Orphaned turns are FROZEN. The single hardest requirement of this
 // module is that once an element has lost its pair, it must remain
@@ -61,13 +74,18 @@ export type ModeFilter = 'any' | 'single' | 'compare';
 
 export type IntegrityFilter = 'any' | 'complete' | 'orphaned';
 
+export type KindFilter = 'any' | 'plan' | 'answer';
+
 export interface ChatFilters {
   feedback: FeedbackFilter;
   models: string[];
   mode: ModeFilter;
   minTokens: number | null;
   maxTokens: number | null;
+  minLatency: number | null;
+  maxLatency: number | null;
   integrity: IntegrityFilter;
+  kind: KindFilter;
 }
 
 // Fresh default filter set. Callers must clone this object before
@@ -78,7 +96,10 @@ export const DEFAULT_FILTERS: ChatFilters = {
   mode: 'any',
   minTokens: null,
   maxTokens: null,
+  minLatency: null,
+  maxLatency: null,
   integrity: 'any',
+  kind: 'any',
 };
 
 // Maximum allowed time gap, in milliseconds, between a user message
@@ -106,7 +127,10 @@ export function isFiltersActive(filters: ChatFilters): boolean {
     filters.mode !== 'any' ||
     filters.minTokens !== null ||
     filters.maxTokens !== null ||
-    filters.integrity !== 'any'
+    filters.minLatency !== null ||
+    filters.maxLatency !== null ||
+    filters.integrity !== 'any' ||
+    filters.kind !== 'any'
   );
 }
 
@@ -129,11 +153,25 @@ export function countActiveFilters(filters: ChatFilters): number {
   if (filters.maxTokens !== null) {
     count += 1;
   }
+  if (filters.minLatency !== null) {
+    count += 1;
+  }
+  if (filters.maxLatency !== null) {
+    count += 1;
+  }
   if (filters.integrity !== 'any') {
+    count += 1;
+  }
+  if (filters.kind !== 'any') {
     count += 1;
   }
   return count;
 }
+
+// The parsed kind of a single assistant message, as resolved by the
+// caller's parse cache. 'null' means the message did not parse as a
+// structured response (unparsed / still streaming / plain text).
+export type ParsedMessageKind = 'plan' | 'answer' | null;
 
 // A logical conversation turn. The id is stable for the lifetime of
 // the message list: it is derived from the user message id when one
@@ -146,9 +184,22 @@ export interface ConversationTurn {
   isCompare: boolean;
   isOrphanedAssistant: boolean;
   totalTokens: number;
+  // Max latency (ms) across every assistant message in the turn that
+  // carries metrics. null when no assistant in the turn has metrics.
+  maxLatencyMs: number | null;
+  // True when at least one assistant in the turn parsed as a plan.
+  hasPlan: boolean;
+  // True when at least one assistant in the turn parsed as an answer.
+  hasAnswer: boolean;
 }
 
 // Builds the turn list from a flat message array.
+//
+// The optional parsedKinds map (messageId -> 'plan' | 'answer' | null)
+// feeds the per-turn kind flags used by the kind filter. It is
+// supplied by the caller (ChatPage builds it once from its parse
+// cache) so this module never has to parse raw assistant content on
+// its own.
 //
 // The algorithm walks the message list in order and maintains a
 // single "current" turn:
@@ -186,6 +237,7 @@ export interface ConversationTurn {
 // the user did not create.
 export function computeConversationTurns(
   messages: UIMessage[],
+  parsedKinds?: Map<string, ParsedMessageKind>,
 ): ConversationTurn[] {
   const turns: ConversationTurn[] = [];
   let current: ConversationTurn | null = null;
@@ -199,12 +251,30 @@ export function computeConversationTurns(
       current.assistantMessages.some((m) => Boolean(m.comparePairId));
     current.isOrphanedAssistant = current.userMessage === null;
     let tokens = 0;
+    let maxLatency: number | null = null;
+    let hasPlan = false;
+    let hasAnswer = false;
     for (const assistant of current.assistantMessages) {
       if (assistant.metrics) {
         tokens += assistant.metrics.totalTokens;
+        const lat = assistant.metrics.latencyMs;
+        if (maxLatency === null || lat > maxLatency) {
+          maxLatency = lat;
+        }
+      }
+      if (parsedKinds) {
+        const kind = parsedKinds.get(assistant.id);
+        if (kind === 'plan') {
+          hasPlan = true;
+        } else if (kind === 'answer') {
+          hasAnswer = true;
+        }
       }
     }
     current.totalTokens = tokens;
+    current.maxLatencyMs = maxLatency;
+    current.hasPlan = hasPlan;
+    current.hasAnswer = hasAnswer;
     turns.push(current);
     current = null;
   };
@@ -217,6 +287,9 @@ export function computeConversationTurns(
       isCompare: false,
       isOrphanedAssistant: true,
       totalTokens: 0,
+      maxLatencyMs: null,
+      hasPlan: false,
+      hasAnswer: false,
     };
   };
 
@@ -230,6 +303,9 @@ export function computeConversationTurns(
         isCompare: false,
         isOrphanedAssistant: false,
         totalTokens: 0,
+        maxLatencyMs: null,
+        hasPlan: false,
+        hasAnswer: false,
       };
       continue;
     }
@@ -349,7 +425,13 @@ function turnMatchesFilters(
   if (!turnMatchesTokens(turn, filters.minTokens, filters.maxTokens)) {
     return false;
   }
+  if (!turnMatchesLatency(turn, filters.minLatency, filters.maxLatency)) {
+    return false;
+  }
   if (!turnMatchesIntegrity(turn, filters.integrity)) {
+    return false;
+  }
+  if (!turnMatchesKind(turn, filters.kind)) {
     return false;
   }
   return true;
@@ -423,6 +505,26 @@ function turnMatchesTokens(
   return true;
 }
 
+function turnMatchesLatency(
+  turn: ConversationTurn,
+  minLatency: number | null,
+  maxLatency: number | null,
+): boolean {
+  if (minLatency === null && maxLatency === null) {
+    return true;
+  }
+  if (turn.maxLatencyMs === null) {
+    return false;
+  }
+  if (minLatency !== null && turn.maxLatencyMs < minLatency) {
+    return false;
+  }
+  if (maxLatency !== null && turn.maxLatencyMs > maxLatency) {
+    return false;
+  }
+  return true;
+}
+
 function turnMatchesIntegrity(
   turn: ConversationTurn,
   filter: IntegrityFilter,
@@ -437,4 +539,17 @@ function turnMatchesIntegrity(
   //   - a user request that never received an assistant reply
   //   - an assistant reply whose user request no longer exists
   return turn.userMessage === null || turn.assistantMessages.length === 0;
+}
+
+function turnMatchesKind(turn: ConversationTurn, filter: KindFilter): boolean {
+  if (filter === 'any') {
+    return true;
+  }
+  if (filter === 'plan') {
+    return turn.hasPlan;
+  }
+  if (filter === 'answer') {
+    return turn.hasAnswer;
+  }
+  return true;
 }
