@@ -8,6 +8,15 @@ import { formatErrorMessage } from '../utils/errorMessages';
 const RAW_BASE_URL: string = import.meta.env.VITE_API_URL || '';
 const BASE_URL: string = RAW_BASE_URL.replace(/\/+$/, '');
 
+// v0.13.0: quota payload emitted by the backend immediately before the
+// [DONE] marker of a successful stream. `remaining` is the per-IP
+// remaining count for `model` AFTER this request was consumed.
+export interface QuotaPayload {
+  model: string;
+  remaining: number;
+  resetAt: number;
+}
+
 export interface StreamChatOptions {
   messages: ChatApiMessage[];
   model?: string;
@@ -16,6 +25,10 @@ export interface StreamChatOptions {
   // arrives from the backend. Providers that do not report usage simply
   // never call it, and the caller's metrics object stays empty.
   onUsage?: (usage: TokenUsage) => void;
+  // v0.13.0: optional callback invoked once, when the final quota chunk
+  // arrives from the backend. Older backends do not emit this field,
+  // and the callback simply never fires.
+  onQuota?: (quota: QuotaPayload) => void;
   onDone?: () => void;
   onError?: (message: string) => void;
   signal?: AbortSignal;
@@ -57,6 +70,32 @@ function parseUsagePayload(value: unknown): TokenUsage | null {
   };
 }
 
+// v0.13.0: validates an unknown value parsed from the SSE stream as a
+// QuotaPayload. Returns null for any malformed payload so a bad chunk
+// never breaks the stream.
+function parseQuotaPayload(value: unknown): QuotaPayload | null {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const raw = value as {
+    model?: unknown;
+    remaining?: unknown;
+    resetAt?: unknown;
+  };
+  if (
+    typeof raw.model !== 'string' ||
+    typeof raw.remaining !== 'number' ||
+    typeof raw.resetAt !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    model: raw.model,
+    remaining: raw.remaining,
+    resetAt: raw.resetAt,
+  };
+}
+
 // Reads the Retry-After header value (delay-seconds form) into a number.
 // Returns undefined when the header is missing, empty, or non-numeric.
 function parseRetryAfterHeader(value: string | null): number | undefined {
@@ -89,11 +128,14 @@ function mapHttpStatusToCode(status: number): string {
 // Each SSE line looks like: data: {"content":"..."}\n\n
 // A single usage line may arrive before termination:
 //   data: {"usage":{"promptTokens":N,"completionTokens":M,"totalTokens":K}}\n\n
+// v0.13.0: a single quota line may also arrive before termination:
+//   data: {"quota":{"model":"...","remaining":N,"resetAt":K}}\n\n
 // An error line may arrive at any time and now carries a stable code:
 //   data: {"error":"...","code":"RATE_LIMITED","retryAfterSec":N}\n\n
 // Stream termination marker: data: [DONE]\n\n
 export async function streamChat(options: StreamChatOptions): Promise<void> {
-  const { messages, model, onChunk, onUsage, onDone, onError, signal } = options;
+  const { messages, model, onChunk, onUsage, onQuota, onDone, onError, signal } =
+    options;
 
   // The caller already aborted before we even started; do nothing.
   if (signal?.aborted) {
@@ -210,6 +252,7 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
             code?: string;
             retryAfterSec?: number;
             usage?: unknown;
+            quota?: unknown;
           };
 
           if (typeof parsed.error === 'string' && parsed.error.length > 0) {
@@ -243,6 +286,16 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
             const usage = parseUsagePayload(parsed.usage);
             if (usage) {
               onUsage?.(usage);
+            }
+          }
+
+          // v0.13.0: quota payload is emitted at most once per stream,
+          // immediately before the [DONE] marker (and after usage, when
+          // both are present).
+          if (parsed.quota !== undefined) {
+            const quota = parseQuotaPayload(parsed.quota);
+            if (quota) {
+              onQuota?.(quota);
             }
           }
         } catch {

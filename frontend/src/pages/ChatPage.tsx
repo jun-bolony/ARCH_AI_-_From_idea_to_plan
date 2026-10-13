@@ -211,6 +211,17 @@
 //
 // React 19 note:
 //   - The global "JSX" namespace is gone; use explicit ReactNode types.
+//
+// v0.13.0 (quota visibility):
+//   - useQuotaStatus() seeds the per-model quota state from
+//     GET /api/quota and keeps it fresh through the SSE quota payload
+//     emitted by the backend just before [DONE].
+//   - A ModelQuotaBadge is rendered next to every model selector
+//     (single: one; compare: one per side). Clicking the badge opens a
+//     popover listing every model with its remaining count.
+//   - When quota state is unavailable (older backend without
+//     /api/quota), the badges are simply not rendered; everything else
+//     keeps working exactly as before.
 import {
   useCallback,
   useEffect,
@@ -266,6 +277,8 @@ import {
   SingleMessageRow,
 } from '../components/chat/MessageRows';
 import MermaidViewerDialog from '../components/chat/MermaidViewerDialog';
+import ModelQuotaBadge from '../components/chat/ModelQuotaBadge';
+import type { ModelQuotaEntry } from '../components/chat/ModelQuotaBadge';
 import ScrollToBottomButton from '../components/chat/ScrollToBottomButton';
 import SessionDashboard from '../components/chat/SessionDashboard';
 import type { SessionStats } from '../components/chat/SessionDashboard';
@@ -274,7 +287,9 @@ import ErrorSnackbar from '../components/common/ErrorSnackbar';
 import SuccessSnackbar from '../components/common/SuccessSnackbar';
 import { useScrolledUp } from '../hooks/useScrolledUp';
 import { useScrollSpy } from '../hooks/useScrollSpy';
+import { useQuotaStatus } from '../hooks/useQuotaStatus';
 import { streamChat } from '../services/api';
+import type { QuotaPayload } from '../services/api';
 import { AVAILABLE_MODELS } from '../types/chat';
 import type {
   ChatApiMessage,
@@ -320,6 +335,7 @@ import {
   DEFAULT_COMPARE_MODEL_B,
   buildConversation,
   generateId,
+  getModelLabel,
   groupIntoRows,
   normalizeAssistantContentForHistory,
 } from './chatPageHelpers';
@@ -387,6 +403,11 @@ function ChatPage() {
   // Import staging.
   const [pendingImport, setPendingImport] = useState<ImportResult | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // v0.13.0: per-model quota state. The hook seeds itself from
+  // GET /api/quota on mount and is refreshed in-place by the SSE quota
+  // payload emitted just before [DONE].
+  const { quota, applyStreamQuota } = useQuotaStatus();
 
   // Holds the AbortController for the currently running stream.
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -495,6 +516,21 @@ function ChatPage() {
     () => formatPreferenceBlock(preferenceProfile),
     [preferenceProfile],
   );
+
+  // v0.13.0: flattened list of quota entries for the badge popover.
+  // Built from the current quota state; returns an empty array when the
+  // quota has not been loaded (older backend or transient fetch error).
+  const allQuotaEntries = useMemo<ModelQuotaEntry[]>(() => {
+    if (!quota) {
+      return [];
+    }
+    return Object.entries(quota.limits).map(([model, limit]) => ({
+      model,
+      label: getModelLabel(model),
+      remaining: quota.remaining[model] ?? limit.perIpMax,
+      limit,
+    }));
+  }, [quota]);
 
   // --- Filter sidebar handlers ------------------------------------------
 
@@ -717,6 +753,10 @@ function ChatPage() {
   // three send-like flows (handleSend, handleRegenerate,
   // handleRetryOrphanedUser) and the edit flow (handleEditMessage) route
   // through it.
+  //
+  // v0.13.0: the quota callback from the stream folds the post-consume
+  // remaining count for the model into the quota state without a
+  // round-trip to /api/quota.
   const runStreamToMessage = useCallback(
     async (
       targetId: string,
@@ -745,6 +785,9 @@ function ChatPage() {
           },
           onUsage: (usage) => {
             usageHolder.usage = usage;
+          },
+          onQuota: (payload: QuotaPayload) => {
+            applyStreamQuota(payload);
           },
           onError: (message) => {
             setErrorMessage(message);
@@ -777,7 +820,7 @@ function ChatPage() {
         });
       }
     },
-    [],
+    [applyStreamQuota],
   );
 
   // --- End streaming helper ---------------------------------------------
@@ -1843,25 +1886,51 @@ function ChatPage() {
                         ))}
                       </Select>
                     </FormControl>
+
+                    <ModelQuotaBadge
+                      model={compareModelA}
+                      label={getModelLabel(compareModelA)}
+                      remaining={quota?.remaining[compareModelA] ?? null}
+                      limit={quota?.limits[compareModelA] ?? null}
+                      allQuotas={allQuotaEntries}
+                    />
+
+                    <ModelQuotaBadge
+                      model={compareModelB}
+                      label={getModelLabel(compareModelB)}
+                      remaining={quota?.remaining[compareModelB] ?? null}
+                      limit={quota?.limits[compareModelB] ?? null}
+                      allQuotas={allQuotaEntries}
+                    />
                   </>
                 ) : (
-                  <FormControl size="small" sx={{ minWidth: 240 }}>
-                    <InputLabel id="model-select-label">Model</InputLabel>
-                    <Select
-                      labelId="model-select-label"
-                      id="model-select"
-                      value={selectedModel}
-                      label="Model"
-                      onChange={handleModelChange}
-                      disabled={isStreaming}
-                    >
-                      {AVAILABLE_MODELS.map((option) => (
-                        <MenuItem key={option.value} value={option.value}>
-                          {option.label}
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
+                  <>
+                    <FormControl size="small" sx={{ minWidth: 240 }}>
+                      <InputLabel id="model-select-label">Model</InputLabel>
+                      <Select
+                        labelId="model-select-label"
+                        id="model-select"
+                        value={selectedModel}
+                        label="Model"
+                        onChange={handleModelChange}
+                        disabled={isStreaming}
+                      >
+                        {AVAILABLE_MODELS.map((option) => (
+                          <MenuItem key={option.value} value={option.value}>
+                            {option.label}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
+
+                    <ModelQuotaBadge
+                      model={selectedModel}
+                      label={getModelLabel(selectedModel)}
+                      remaining={quota?.remaining[selectedModel] ?? null}
+                      limit={quota?.limits[selectedModel] ?? null}
+                      allQuotas={allQuotaEntries}
+                    />
+                  </>
                 )}
 
                 {isStreaming ? (

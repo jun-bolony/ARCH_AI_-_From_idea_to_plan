@@ -8,6 +8,14 @@
 //
 // When i18n lands (ROADMAP Stage 12), the returned strings naturally
 // become translation keys (t('errors.RATE_LIMITED', { sec })).
+//
+// v0.13.1: MODEL_QUOTA_EXCEEDED was added as a distinct code for the
+// per-IP per-model exhaustion case. Before this, the per-model
+// limiter reused RATE_LIMITED, which made the frontend show the
+// generic "slow down" message ("You're sending requests too fast")
+// instead of a message that explains the actual cause ("you have
+// reached your daily limit for this model"). RATE_LIMITED remains
+// reserved for the burst / sustained chain.
 
 export interface ParsedApiError {
   code: string;
@@ -21,6 +29,8 @@ export function formatErrorMessage(err: ParsedApiError): string {
       return err.retryAfterSec !== undefined
         ? `You're sending requests too fast. Try again in ${err.retryAfterSec}s.`
         : `You're sending requests too fast. Please wait a moment.`;
+    case 'MODEL_QUOTA_EXCEEDED':
+      return `You have reached your daily request limit for this model. Pick another model or come back tomorrow.`;
     case 'QUOTA_EXCEEDED':
       return `Daily quota for this model is exhausted. Try another model or come back tomorrow.`;
     case 'INVALID_API_KEY':

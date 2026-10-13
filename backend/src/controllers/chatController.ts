@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import { streamChatCompletion } from '../services/aiService';
 import { asyncHandler } from '../utils/asyncHandler';
 import { AIProviderError, classifyUpstreamError } from '../utils/aiError';
+import type { QuotaLocals } from '../middleware/modelQuotaLimiter';
 import type { ChatRequest } from '../types/chat';
 
 export const chat = asyncHandler(async (req: Request, res: Response) => {
@@ -50,6 +51,17 @@ export const chat = asyncHandler(async (req: Request, res: Response) => {
     }
 
     if (!clientDisconnected && !res.writableEnded) {
+      // v0.13.0: forward the post-consume per-IP quota snapshot for
+      // the requested model (set by modelQuotaLimiter). The payload is
+      // emitted immediately before [DONE] so the UI can update the
+      // quota badge without a separate GET /api/quota round-trip.
+      // Clients that do not understand the field simply ignore it, so
+      // the SSE contract remains backward-compatible.
+      const quota = res.locals.quota as QuotaLocals | undefined;
+      if (quota) {
+        res.write(`data: ${JSON.stringify({ quota })}\n\n`);
+      }
+
       res.write('data: [DONE]\n\n');
       res.end();
     }

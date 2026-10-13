@@ -10,6 +10,12 @@ import {
   dailyLimiter,
   globalLimiter,
 } from './middleware/rateLimiter';
+import {
+  modelQuotaPeek,
+  modelQuotaConsume,
+} from './middleware/modelQuotaLimiter';
+import { MODEL_LIMITS } from './config/rateLimits';
+import { getRemaining } from './utils/quotaStore';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -79,16 +85,73 @@ app.get('/api/health', (_req, res) => {
   }
 });
 
+// v0.13.0: read-only quota snapshot for the requesting IP.
+//
+// Registered immediately after /api/health and before express.json()
+// for the same reasons: the route is a cheap GET that does not need a
+// body, and it must never be pushed into 429 by a burst of chat
+// traffic. It is deliberately NOT wrapped in any rate limiter: it is
+// a read-only, low-cost probe that the UI calls on mount and (via the
+// SSE quota payload) does not even need to call after every response.
+//
+// The response carries the per-model rules and the caller's remaining
+// per-IP counts. Global per-model counters are intentionally not
+// exposed: they are an internal safety net, not the user's quota.
+app.get('/api/quota', (req, res) => {
+  try {
+    const ip = req.ip ?? 'unknown';
+    const remaining: Record<string, number> = {};
+
+    for (const [model, rule] of Object.entries(MODEL_LIMITS)) {
+      remaining[model] = getRemaining(`ip:${ip}:${model}`, rule.perIpMax);
+    }
+
+    res.status(200).json({
+      success: true,
+      data: {
+        limits: MODEL_LIMITS,
+        remaining,
+      },
+    });
+  } catch {
+    // Mirrors the /api/health policy: a probe failure must not crash
+    // the process. An empty snapshot is returned instead of an error.
+    res.status(200).json({
+      success: true,
+      data: {
+        limits: {},
+        remaining: {},
+      },
+    });
+  }
+});
+
 app.use(express.json({ limit: '1mb' }));
 
-// Strict per-IP chain for the chat endpoint (v0.12.3).
+// Strict chain for the chat endpoint.
 //
-// Order matters: burst -> sustained -> daily -> global.
-// The global limiter is last on purpose because its bucket is shared
-// across all IPs and should only be touched by genuine traffic that has
-// already passed the cheaper per-IP checks.
+// v0.13.1: the order was changed so that model-quota exhaustion takes
+// priority over the burst limiter. The chain is now:
 //
-// All four limiters are no-ops in development unless RATE_LIMIT_STRICT=true.
+//   modelQuotaPeek -> burst -> sustained -> daily -> global -> modelQuotaConsume
+//
+// Why this order:
+//   - modelQuotaPeek is read-only. If the requested model is already
+//     exhausted for this IP (or globally), the request is rejected
+//     immediately, before burst has a chance to fire. The user sees
+//     the model-quota message ("your daily request limit for this
+//     model") even when they are also inside a burst window.
+//   - burst / sustained / daily / global protect against abuse and
+//     distributed bursts, exactly as before.
+//   - modelQuotaConsume is the only mutating phase. It runs last, so
+//     a request rejected by any earlier limiter never burns model
+//     quota. It also sets res.locals.quota for the SSE payload.
+//
+// All four general limiters are no-ops in development unless
+// RATE_LIMIT_STRICT=true. Both model-quota phases are always active:
+// they are the direct analogue of the upstream free-tier quota, and
+// they should behave identically in dev and prod so that the quota
+// badge in the UI matches reality during local development.
 //
 // NOTE: The 2-second min-interval middleware was removed in v0.12.3.
 // It rejected the second request of a Compare pair (Promise.all fires
@@ -99,10 +162,12 @@ app.use(express.json({ limit: '1mb' }));
 // penalize legitimate parallel compare requests.
 app.use(
   '/api/chat',
+  modelQuotaPeek,
   burstLimiter,
   sustainedLimiter,
   dailyLimiter,
   globalLimiter,
+  modelQuotaConsume,
 );
 
 app.use('/api/chat', chatRoutes);
