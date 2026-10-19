@@ -17,15 +17,32 @@
 //   - "list"  : items with title + optional description
 // All dynamic sections share a single universal icon.
 //
-// Scroll behaviour (updated):
+// Scroll behaviour:
 //   - The card no longer has its own internal scrollbar. The message feed
-//     is the single scroll container for the entire session, so a chat
-//     that mixes plan cards and plain Markdown messages scrolls as one
-//     coherent column. This removes the confusing nested-scrollbar UX.
+//     is the single scroll container for the entire session.
 //   - The expand/collapse animation still uses a CSS-grid height
 //     transition ("grid-template-rows: 0fr / 1fr") with an inner
 //     "overflow: hidden" wrapper. That wrapper is scoped to the animated
 //     region only and does not introduce a second scrollbar.
+//
+// Search integration:
+//   - Accepts an optional `query`. Every textual field is rendered
+//     through HighlightedText so matches are wrapped in
+//     <mark data-search-match="true" data-message-id="..."> elements.
+//   - The search navigator (in ChatPage) can force a specific card open
+//     via the `forceExpanded` prop without touching the user's own
+//     `expandedIds` state. The previous force-expanded card collapses
+//     automatically once the navigator moves to another message.
+//   - While the search is active (query non-empty), the CSS-grid
+//     transition is disabled for every card. This keeps the DOM layout
+//     in a stable, final state for scrollIntoView calls performed by
+//     the navigator, avoiding the "scroll to a moving target" issue
+//     that would otherwise occur while a previous card was mid-
+//     collapsing.
+//   - A compact match-count badge appears on the header of a COLLAPSED
+//     card when it contains hidden matches (i.e. matchCount > 0 while
+//     the card is not expanded). This tells the user that there is
+//     relevant content inside without auto-opening the card.
 //
 // Note: this MUI version does not accept system props such as
 // "alignItems" directly on <Stack>. Layout props that are not part of
@@ -54,6 +71,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined';
 import WidgetsOutlinedIcon from '@mui/icons-material/WidgetsOutlined';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
+import HighlightedText from './HighlightedText';
 import type {
   ProjectPlan,
   ProjectPlanRiskSeverity,
@@ -62,13 +80,23 @@ import type {
 
 interface IdeaCardProps {
   plan: ProjectPlan;
+  // User-controlled expansion state (from expandedIds in ChatPage).
   expanded: boolean;
   onToggle: () => void;
+  // Search-related props.
+  query?: string;
+  messageId: string;
+  // When true, the card is force-expanded by the search navigator,
+  // independently of the user-controlled `expanded` state.
+  forceExpanded?: boolean;
+  // Number of search matches inside this card. Used to render the badge
+  // on the collapsed header.
+  matchCount?: number;
 }
 
 interface SectionHeaderProps {
   icon: ReactNode;
-  title: string;
+  title: ReactNode;
 }
 
 const SectionHeader = ({ icon, title }: SectionHeaderProps) => (
@@ -105,7 +133,15 @@ const severityColor = (
 
 // Renders one dynamic section: either a table or a list.
 // The type is narrowed by the discriminated union on "type".
-const DynamicSection = ({ section }: { section: ProjectSection }) => {
+const DynamicSection = ({
+  section,
+  query,
+  messageId,
+}: {
+  section: ProjectSection;
+  query: string;
+  messageId: string;
+}) => {
   if (section.type === 'table') {
     return (
       <TableContainer>
@@ -117,7 +153,11 @@ const DynamicSection = ({ section }: { section: ProjectSection }) => {
                   key={`${column}-${idx}`}
                   sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}
                 >
-                  {column}
+                  <HighlightedText
+                    text={column}
+                    query={query}
+                    messageId={messageId}
+                  />
                 </TableCell>
               ))}
             </TableRow>
@@ -131,7 +171,11 @@ const DynamicSection = ({ section }: { section: ProjectSection }) => {
                       variant="body2"
                       sx={{ whiteSpace: 'pre-wrap' }}
                     >
-                      {cell}
+                      <HighlightedText
+                        text={cell}
+                        query={query}
+                        messageId={messageId}
+                      />
                     </Typography>
                   </TableCell>
                 ))}
@@ -148,7 +192,11 @@ const DynamicSection = ({ section }: { section: ProjectSection }) => {
       {section.items.map((item, idx) => (
         <Box key={`${item.title}-${idx}`}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>
-            {item.title}
+            <HighlightedText
+              text={item.title}
+              query={query}
+              messageId={messageId}
+            />
           </Typography>
           {item.description && (
             <Typography
@@ -156,7 +204,11 @@ const DynamicSection = ({ section }: { section: ProjectSection }) => {
               color="text.secondary"
               sx={{ display: 'block' }}
             >
-              {item.description}
+              <HighlightedText
+                text={item.description}
+                query={query}
+                messageId={messageId}
+              />
             </Typography>
           )}
         </Box>
@@ -167,7 +219,15 @@ const DynamicSection = ({ section }: { section: ProjectSection }) => {
 
 // Renders the mandatory Summary section as a bullet list.
 // These bullets are the only content visible while the card is collapsed.
-const SummaryBullets = ({ bullets }: { bullets: string[] }) => (
+const SummaryBullets = ({
+  bullets,
+  query,
+  messageId,
+}: {
+  bullets: string[];
+  query: string;
+  messageId: string;
+}) => (
   <Box
     component="ul"
     sx={{
@@ -181,14 +241,32 @@ const SummaryBullets = ({ bullets }: { bullets: string[] }) => (
     {bullets.map((bullet, idx) => (
       <Box component="li" key={`summary-${idx}`} sx={{ lineHeight: 1.5 }}>
         <Typography variant="body2" component="span">
-          {bullet}
+          <HighlightedText
+            text={bullet}
+            query={query}
+            messageId={messageId}
+          />
         </Typography>
       </Box>
     ))}
   </Box>
 );
 
-function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
+function IdeaCardComponent({
+  plan,
+  expanded,
+  onToggle,
+  query = '',
+  messageId,
+  forceExpanded = false,
+  matchCount = 0,
+}: IdeaCardProps) {
+  const isExpanded = expanded || forceExpanded;
+  // Disable the CSS-grid transition while search is active OR while the
+  // card is force-expanded. This keeps the layout stable for the search
+  // navigator's scrollIntoView calls (see the header comment).
+  const transitionEnabled = !forceExpanded && !(query && query.trim());
+
   return (
     <Card
       variant="outlined"
@@ -200,8 +278,8 @@ function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
       {/* Clickable header toggles the expanded state. */}
       <CardActionArea
         onClick={onToggle}
-        aria-expanded={expanded}
-        aria-label={expanded ? 'Collapse plan details' : 'Expand plan details'}
+        aria-expanded={isExpanded}
+        aria-label={isExpanded ? 'Collapse plan details' : 'Expand plan details'}
       >
         <Stack
           direction="row"
@@ -218,13 +296,25 @@ function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
             <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
               Development Plan
             </Typography>
+            {matchCount > 0 && !isExpanded ? (
+              <Chip
+                size="small"
+                label={`${matchCount} match${matchCount === 1 ? '' : 'es'}`}
+                sx={{
+                  height: 20,
+                  fontSize: 11,
+                  bgcolor: 'rgba(255, 213, 79, 0.35)',
+                  color: 'inherit',
+                }}
+              />
+            ) : null}
           </Stack>
-          <Tooltip title={expanded ? 'Collapse' : 'Expand'}>
+          <Tooltip title={isExpanded ? 'Collapse' : 'Expand'}>
             <ExpandMoreIcon
               fontSize="small"
               sx={{
                 color: 'text.secondary',
-                transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
                 transition: 'transform 200ms ease',
               }}
             />
@@ -242,19 +332,27 @@ function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
               icon={<ArticleOutlinedIcon fontSize="small" color="primary" />}
               title="Summary"
             />
-            <SummaryBullets bullets={plan.summary} />
+            <SummaryBullets
+              bullets={plan.summary}
+              query={query}
+              messageId={messageId}
+            />
           </Box>
 
           {/*
             Details: revealed only when the card is expanded.
             A CSS-grid height animation replaces MUI's <Collapse> so the
-            parent scroll region keeps an accurate scrollHeight.
+            parent scroll region keeps an accurate scrollHeight. The
+            transition is disabled while search is active or the card is
+            force-expanded, as described in the header comment.
           */}
           <Box
             sx={{
               display: 'grid',
-              gridTemplateRows: expanded ? '1fr' : '0fr',
-              transition: 'grid-template-rows 250ms ease',
+              gridTemplateRows: isExpanded ? '1fr' : '0fr',
+              transition: transitionEnabled
+                ? 'grid-template-rows 250ms ease'
+                : 'none',
             }}
           >
             <Box sx={{ overflow: 'hidden', minHeight: 0 }}>
@@ -276,6 +374,10 @@ function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
                       <Stack spacing={2}>
                         {plan.stack.map((area, areaIdx) => (
                           <Box key={`${area.area}-${areaIdx}`}>
+                            {/* Chip labels are intentionally left as
+                                plain text: highlighting inside the
+                                chip's constrained styled surface would
+                                clip marks and break the visual. */}
                             <Chip
                               size="small"
                               label={area.area}
@@ -292,14 +394,23 @@ function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
                                     component="span"
                                     sx={{ fontWeight: 600 }}
                                   >
-                                    {option.name}
+                                    <HighlightedText
+                                      text={option.name}
+                                      query={query}
+                                      messageId={messageId}
+                                    />
                                   </Box>
                                   {option.note && (
                                     <Box
                                       component="span"
                                       sx={{ color: 'text.secondary' }}
                                     >
-                                      {` - ${option.note}`}
+                                      {' - '}
+                                      <HighlightedText
+                                        text={option.note}
+                                        query={query}
+                                        messageId={messageId}
+                                      />
                                     </Box>
                                   )}
                                 </Typography>
@@ -323,9 +434,19 @@ function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
                           color="primary"
                         />
                       }
-                      title={section.title}
+                      title={
+                        <HighlightedText
+                          text={section.title}
+                          query={query}
+                          messageId={messageId}
+                        />
+                      }
                     />
-                    <DynamicSection section={section} />
+                    <DynamicSection
+                      section={section}
+                      query={query}
+                      messageId={messageId}
+                    />
                   </Box>
                 ))}
 
@@ -361,7 +482,11 @@ function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
                                 variant="body2"
                                 sx={{ fontWeight: 600 }}
                               >
-                                {risk.title}
+                                <HighlightedText
+                                  text={risk.title}
+                                  query={query}
+                                  messageId={messageId}
+                                />
                               </Typography>
                               {risk.description && (
                                 <Typography
@@ -369,7 +494,11 @@ function IdeaCardComponent({ plan, expanded, onToggle }: IdeaCardProps) {
                                   color="text.secondary"
                                   sx={{ display: 'block' }}
                                 >
-                                  {risk.description}
+                                  <HighlightedText
+                                    text={risk.description}
+                                    query={query}
+                                    messageId={messageId}
+                                  />
                                 </Typography>
                               )}
                             </Box>

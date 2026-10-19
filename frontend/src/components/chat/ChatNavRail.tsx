@@ -14,20 +14,23 @@
 // unrelated state (search query, dialogs, snackbars) do not recompute
 // the rail.
 //
-// Positioning:
-//   - The rail is pinned to the RIGHT edge of the viewport (right: 16)
-//     rather than to the left edge of the centered message container.
-//     On every lg+ screen width the centered Container(maxWidth="md")
-//     leaves enough room on the right, so the rail never overlaps the
-//     feed content. On smaller screens the rail is hidden entirely
-//     via the sx display breakpoint.
-//   - The rail is additionally hidden by the parent while the user is
-//     in selection mode (checkboxes take over the left edge in that
-//     mode) and while the feed is empty or contains a single turn.
-//   - Tooltips open to the LEFT (placement="left"), toward the feed,
-//     so a long request preview is not clipped by the viewport edge.
-//   - z-index is one below the MUI Drawer, so an open FilterSidebar
-//     covers the rail rather than fighting it for the same space.
+// Positioning (updated):
+//   - The FIXED positioning is now owned by the parent (ChatPage) so
+//     that ChatNavRail can share a single fixed flex container with the
+//     SearchMatchBar. This keeps the two bars row-aligned while the
+//     parent handles the responsive display breakpoint, vertical
+//     centering and, when the group overflows the viewport, the shared
+//     scroll container.
+//   - The rail itself is a simple flex column with the row-gap and
+//     align-items that used to live on the fixed wrapper.
+//
+// The rail is hidden by the parent while:
+//   - selection mode is active (checkboxes take over the left edge);
+//   - the feed is empty or contains a single turn;
+//   - the viewport is below the lg breakpoint.
+//
+// Tooltips open to the LEFT (placement="left"), toward the feed, so a
+// long request preview is not clipped by the viewport edge.
 
 import { memo } from 'react';
 import type { ReactNode } from 'react';
@@ -44,8 +47,8 @@ interface ChatNavRailProps {
   // Called with the anchor id when the user clicks a marker.
   onNavigate: (anchorId: string) => void;
   // When false, the rail renders nothing. The parent decides whether
-  // the rail is applicable. Screen-size hiding is handled separately
-  // via sx and does not depend on this prop.
+  // the rail is applicable; the responsive breakpoint is handled by
+  // the parent's fixed container.
   visible?: boolean;
 }
 
@@ -64,26 +67,10 @@ const ChatNavRail = memo(function ChatNavRail({
       component="nav"
       aria-label="Chat navigation"
       sx={{
-        position: 'fixed',
-        // Pin the rail to the right edge of the viewport, away from the
-        // centered message container. This prevents the rail from
-        // overlapping the feed content on any screen width.
-        right: 16,
-        top: '50%',
-        transform: 'translateY(-50%)',
-        display: { xs: 'none', lg: 'flex' },
+        display: 'flex',
         flexDirection: 'column',
         alignItems: 'flex-end',
         gap: '4px',
-        maxHeight: '70vh',
-        overflowY: 'auto',
-        py: 1,
-        zIndex: (theme) => theme.zIndex.drawer - 1,
-        // The rail is a thin, chrome-free strip: no scrollbar, no
-        // background of its own. The markers themselves are the
-        // interactive surface.
-        '&::-webkit-scrollbar': { width: 0 },
-        scrollbarWidth: 'none',
       }}
     >
       {anchors.map((anchor) => {

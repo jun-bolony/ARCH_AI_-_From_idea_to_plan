@@ -6,63 +6,40 @@
 // This module owns the visual structure of a single message row and of
 // a compare pair row, but it does not own any application state beyond
 // the ephemeral inline editor state for user messages. All other state
-// (expandedIds, search query flag, toggle handler, delete handler,
-// copy handler, selection mode flag, per-message selected flag,
-// selection toggle handler, per-message export trigger, diff mode flag,
-// diff mode toggle handler, feedback handler) is passed in as props by
-// ChatPage.
+// (expandedIds, search query, toggle handler, delete handler, copy
+// handler, selection mode flag, per-message selected flag, selection
+// toggle handler, per-message export trigger, diff mode flag, diff mode
+// toggle handler, feedback handler, per-message search force-expanded
+// flag and per-message match count) is passed in as props by ChatPage.
 //
 // The wrapper Box with "flexShrink: 0" is part of each row so the
-// single-scroll feed contract continues to hold: an expanded card grows
-// to its natural height, pushes the surrounding messages down, and
-// never gets compressed by the column flex container. MUI's Card sets
-// "overflow: hidden" by default, which would otherwise resolve its
-// automatic minimum height to 0 inside a column flex parent.
+// single-scroll feed contract continues to hold.
 //
 // Stage 9 metrics: MessageSideContent renders MessageMetricsBar below
 // the response content when the message has finished streaming and has
 // metrics attached.
 //
-// Stage 13 (Final polish and adaptivity):
-//   - All three exported components are wrapped in React.memo.
+// Stage 13 (Final polish and adaptivity): all three exported components
+// are wrapped in React.memo.
 //
-// Regenerate / retry / edit (post-Stage 15):
-//   - Assistant rows render a Regenerate button inside MessageMetricsBar
-//     (via the onRegenerate / canRegenerate props). The button is
-//     disabled when the assistant has no paired user request
-//     (hasPair === false), i.e. when its turn contains no user message.
-//   - Orphaned user messages (a user with no assistant reply) render a
-//     Retry button in the top-right action row, next to Delete. Clicking
-//     it starts a new stream that creates a fresh assistant response.
-//   - User messages render an Edit button in the same action row. Clicking
-//     it replaces the message bubble with an inline TextField; Enter or
-//     the Send button submits the edit (Enter / Shift+Enter / Escape
-//     semantics match ChatInput). Submitting triggers a full replacement
-//     of the paired assistant(s) with fresh streaming placeholders.
-//   - All three action buttons (Retry, Edit, Regenerate) are disabled
-//     while any stream is active (anyStreaming === true), because each
-//     of them would start a new stream that conflicts with the in-flight
-//     one. Delete remains enabled: it is a purely local removal that
-//     does not touch the streaming pipeline.
-//   - The inline editor owns its own state (isEditing, editValue). It is
-//     never persisted and never lifted into ChatPage.
+// Regenerate / retry / edit: see the previous version of this file for
+// the full contract; behaviour is unchanged.
 //
-// Copy buttons:
-//   - User messages render a "Copy request" action inside the hover
-//     action row. It copies the raw user content as plain text.
-//   - Finished assistant messages render a "Copy as Markdown" action in
-//     the same bottom row as the per-message export trigger. The
-//     Markdown rendering is produced by the parent (ChatPage) via
-//     normalizeAssistantContentForHistory; this module only forwards the
-//     click through onCopy(id).
+// Search integration (new):
+//   - `query` is forwarded to MarkdownContent / HighlightedText so
+//     matches are highlighted in place.
+//   - `forceExpanded` (a per-side boolean, computed by ChatPage from
+//     searchForceExpandedId) tells IdeaCard to expand independently of
+//     the user's own expandedIds state.
+//   - `matchCount` (a per-side number, computed by ChatPage from the
+//     DOM mark distribution) drives the badge rendered on the collapsed
+//     IdeaCard header.
+//   - The old `isSearching` prop is gone: the search no longer forces
+//     every card to expand. Only the search navigator (prev/next)
+//     drives per-card expansion, one card at a time.
 //
-// Navigation rail (chatNavigation):
-//   - Each top-level row wrapper carries a stable DOM id derived from
-//     the message id via anchorDomId(). ChatNavRail uses these ids to
-//     scroll the feed and to track the active marker. The ids are the
-//     only contract between this module and the rail.
-//   - scrollMarginTop provides a small breathing gap when a row is
-//     scrolled to the top of the feed by the rail.
+// Copy buttons, navigation rail ids, and the rest of the row-level
+// behaviour are unchanged.
 
 import { memo, useMemo, useState } from 'react';
 import {
@@ -98,7 +75,9 @@ import type { MessageFeedback } from '../../types/chat';
 
 interface MessageSideContentProps {
   side: RenderedMessage;
-  isSearching: boolean;
+  // Search query (may be empty). Forwarded to MarkdownContent and
+  // HighlightedText for inline highlighting.
+  query: string;
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
   onDelete: (id: string) => void;
@@ -120,51 +99,33 @@ interface MessageSideContentProps {
   // plan is rendered via DiffPlanCard (with inline highlighting) instead
   // of IdeaCard.
   diffHighlights?: PlanHighlights;
-  // Whether this message has a paired counterpart in its turn:
-  //   - for an assistant message: a user request exists
-  //   - for a user message: at least one assistant reply exists
-  // Computed by ChatPage from the conversation-turn structure.
+  // Whether this message has a paired counterpart in its turn.
   hasPair: boolean;
-  // Regenerate handler for assistant messages. The regenerate button is
-  // rendered inside MessageMetricsBar and disabled when hasPair is false
-  // or when anyStreaming is true.
+  // Regenerate handler for assistant messages.
   onRegenerate: (assistantId: string) => void;
   // Retry handler for orphaned user messages (no assistant reply).
   onRetryOrphanedUser: (userId: string) => void;
-  // Edit handler for user messages. Receives the raw (untrimmed) new
-  // text; ChatPage trims and validates.
+  // Edit handler for user messages.
   onEditMessage: (userId: string, newText: string) => void;
-  // True while any stream is active in the session. Disables Regenerate,
-  // Retry and Edit but leaves Delete and the inline editor rendering
-  // intact.
+  // True while any stream is active in the session.
   anyStreaming: boolean;
+  // When true, the search navigator is currently targeting this message
+  // and wants the card forced open.
+  forceExpanded: boolean;
+  // Number of search matches inside this message. Drives the badge on
+  // a collapsed IdeaCard.
+  matchCount: number;
 }
 
-// Renders one side of a row (either a single message or one half of a
-// compare pair). Dispatches on the parsed response kind:
+// Renders one side of a row. Dispatches on the parsed response kind:
 //   - "plan"   -> DiffPlanCard (when diffHighlights is set) or IdeaCard
 //   - "answer" -> ChatMessage with content replaced by parsed.text
 //   - else     -> ChatMessage with the raw message content
-// When the message is a finished assistant response with metrics, a
-// compact MessageMetricsBar is rendered below the content.
 // A model chip is rendered above the content for every assistant
 // message that carries a modelId.
-// In selection mode a circular checkbox appears on the left of the
-// content, and the content shifts right. A per-message export trigger
-// is rendered below every finished assistant response unless the app is
-// already in selection mode.
-// A copy button is rendered for every user request (in the hover action
-// row, alongside Edit / Delete / Retry) and for every finished assistant
-// response (in the bottom row, alongside the export trigger).
-//
-// Inline edit (user only): clicking the Edit icon swaps the message
-// bubble for a TextField with Cancel / Send buttons. Escape cancels,
-// Enter sends, Shift+Enter inserts a newline. Sending invokes
-// onEditMessage; the parent then replaces the assistant reply(ies) with
-// fresh streaming placeholders.
 export const MessageSideContent = memo(function MessageSideContent({
   side,
-  isSearching,
+  query,
   expandedIds,
   onToggleCard,
   onDelete,
@@ -180,6 +141,8 @@ export const MessageSideContent = memo(function MessageSideContent({
   onRetryOrphanedUser,
   onEditMessage,
   anyStreaming,
+  forceExpanded,
+  matchCount,
 }: MessageSideContentProps): ReactNode {
   const { message, parsed } = side;
   const isUserMessage = message.role === 'user';
@@ -225,9 +188,7 @@ export const MessageSideContent = memo(function MessageSideContent({
 
   let content: ReactNode;
   if (isEditing && isUserMessage) {
-    // Inline editor replaces the message bubble. Styling mirrors the
-    // user bubble's layout (right-aligned Paper) but uses the default
-    // surface color for legibility of the TextField.
+    // Inline editor replaces the message bubble.
     content = (
       <Box
         sx={{
@@ -292,13 +253,13 @@ export const MessageSideContent = memo(function MessageSideContent({
       </Box>
     );
   } else if (parsed?.kind === 'plan') {
-    const isExpanded = isSearching || expandedIds.has(message.id);
+    const isExpanded = expandedIds.has(message.id);
     if (diffHighlights) {
       content = (
         <DiffPlanCard
           plan={parsed}
           highlights={diffHighlights}
-          expanded={isExpanded}
+          expanded={isExpanded || forceExpanded}
           onToggle={() => onToggleCard(message.id)}
         />
       );
@@ -307,14 +268,23 @@ export const MessageSideContent = memo(function MessageSideContent({
         <IdeaCard
           plan={parsed}
           expanded={isExpanded}
+          forceExpanded={forceExpanded}
+          matchCount={matchCount}
+          query={query}
+          messageId={message.id}
           onToggle={() => onToggleCard(message.id)}
         />
       );
     }
   } else if (parsed?.kind === 'answer') {
-    content = <ChatMessage message={{ ...message, content: parsed.text }} />;
+    content = (
+      <ChatMessage
+        message={{ ...message, content: parsed.text }}
+        query={query}
+      />
+    );
   } else {
-    content = <ChatMessage message={message} />;
+    content = <ChatMessage message={message} query={query} />;
   }
 
   const metrics = message.metrics;
@@ -326,37 +296,27 @@ export const MessageSideContent = memo(function MessageSideContent({
   const showModelChip =
     message.role === 'assistant' && Boolean(message.modelId);
 
-  // Delete stays available while anyStreaming is true: it is a purely
-  // local removal that does not start or cancel a stream. It is hidden
-  // while this message is streaming and while selection mode is active.
   const showDeleteButton =
     !message.isStreaming && !selectionMode && !isEditing;
 
-  // Edit is available only for user messages with non-empty content.
   const showEditButton =
     isUserMessage &&
     message.content.trim().length > 0 &&
     !selectionMode &&
     !isEditing;
 
-  // Retry is available only for orphaned user messages (no assistant
-  // reply in the same turn).
   const showRetryButton =
     isUserMessage &&
     !hasPair &&
     !selectionMode &&
     !isEditing;
 
-  // Copy for user requests: rendered in the hover action row.
   const showCopyRequestButton =
     isUserMessage &&
     message.content.length > 0 &&
     !selectionMode &&
     !isEditing;
 
-  // The assistant footer row hosts both the copy-as-Markdown trigger and
-  // the per-message export trigger. It is shown for every finished
-  // assistant response and hidden in selection mode.
   const showAssistantFooter =
     message.role === 'assistant' &&
     !message.isStreaming &&
@@ -523,7 +483,7 @@ export const MessageSideContent = memo(function MessageSideContent({
 
 interface SingleMessageRowProps {
   side: RenderedMessage;
-  isSearching: boolean;
+  query: string;
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
   onDelete: (id: string) => void;
@@ -538,16 +498,15 @@ interface SingleMessageRowProps {
   onRetryOrphanedUser: (userId: string) => void;
   onEditMessage: (userId: string, newText: string) => void;
   anyStreaming: boolean;
+  forceExpanded: boolean;
+  matchCount: number;
 }
 
-// Renders a row that contains exactly one message (a user message, or a
-// single-model assistant response). Diff mode is not applicable to
-// single rows, so no diffHighlights prop is threaded here.
-//
+// Renders a row that contains exactly one message.
 // The outer Box carries the navigation-rail DOM id for this message.
 export const SingleMessageRow = memo(function SingleMessageRow({
   side,
-  isSearching,
+  query,
   expandedIds,
   onToggleCard,
   onDelete,
@@ -562,6 +521,8 @@ export const SingleMessageRow = memo(function SingleMessageRow({
   onRetryOrphanedUser,
   onEditMessage,
   anyStreaming,
+  forceExpanded,
+  matchCount,
 }: SingleMessageRowProps): ReactNode {
   return (
     <Box
@@ -573,7 +534,7 @@ export const SingleMessageRow = memo(function SingleMessageRow({
     >
       <MessageSideContent
         side={side}
-        isSearching={isSearching}
+        query={query}
         expandedIds={expandedIds}
         onToggleCard={onToggleCard}
         onDelete={onDelete}
@@ -588,6 +549,8 @@ export const SingleMessageRow = memo(function SingleMessageRow({
         onRetryOrphanedUser={onRetryOrphanedUser}
         onEditMessage={onEditMessage}
         anyStreaming={anyStreaming}
+        forceExpanded={forceExpanded}
+        matchCount={matchCount}
       />
     </Box>
   );
@@ -596,7 +559,7 @@ export const SingleMessageRow = memo(function SingleMessageRow({
 interface ComparePairRowProps {
   left: RenderedMessage;
   right: RenderedMessage;
-  isSearching: boolean;
+  query: string;
   expandedIds: Set<string>;
   onToggleCard: (id: string) => void;
   onDelete: (id: string) => void;
@@ -609,34 +572,23 @@ interface ComparePairRowProps {
   onStartSelectionExport: (id: string) => void;
   diffModeEnabled: boolean;
   onToggleDiffMode: (pairId: string) => void;
-  // Per-side hasPair flags. Both sides of a compare pair share the same
-  // turn, so in practice leftHasPair === rightHasPair. They are kept
-  // separate to leave room for future divergence (e.g. orphaned halves).
   leftHasPair: boolean;
   rightHasPair: boolean;
   onRegenerate: (assistantId: string) => void;
   onRetryOrphanedUser: (userId: string) => void;
   onEditMessage: (userId: string, newText: string) => void;
   anyStreaming: boolean;
+  leftForceExpanded: boolean;
+  rightForceExpanded: boolean;
+  leftMatchCount: number;
+  rightMatchCount: number;
 }
 
-// Renders one compare pair. The header row contains the diff-mode
-// switch. When diff mode is on for this pair, a PairDiffPanel is
-// rendered above the SplitView and each plan side is rendered with
-// inline highlighting (DiffPlanCard).
-//
-// Selection mode: each side carries its own checkbox and its own
-// per-message export trigger. Both sides of a pair can be selected
-// independently.
-//
-// Regenerate: each side independently exposes the regenerate button in
-// its own MessageMetricsBar. Regenerating one side does not touch the
-// other; the pair remains linked by comparePairId because the message
-// id (and hence the pair membership) is preserved.
+// Renders one compare pair.
 export const ComparePairRow = memo(function ComparePairRow({
   left,
   right,
-  isSearching,
+  query,
   expandedIds,
   onToggleCard,
   onDelete,
@@ -655,21 +607,16 @@ export const ComparePairRow = memo(function ComparePairRow({
   onRetryOrphanedUser,
   onEditMessage,
   anyStreaming,
+  leftForceExpanded,
+  rightForceExpanded,
+  leftMatchCount,
+  rightMatchCount,
 }: ComparePairRowProps): ReactNode {
-  // A pair is "ready" for diff inspection only when neither side is
-  // still streaming. While a stream is in flight the toggle is disabled
-  // and the panel / highlighting are not computed.
   const pairReady = !left.message.isStreaming && !right.message.isStreaming;
 
-  // Both sides of a compare pair share the same comparePairId; fall back
-  // to the right side just in case, and to an empty string as a last
-  // resort (the toggle is then a no-op).
   const pairId =
     left.message.comparePairId ?? right.message.comparePairId ?? '';
 
-  // Compute the per-side highlight maps only when diff mode is actually
-  // on for this pair, the pair has finished streaming, and both sides
-  // parsed as "plan" responses.
   const highlights = useMemo<{
     left: PlanHighlights;
     right: PlanHighlights;
@@ -737,7 +684,7 @@ export const ComparePairRow = memo(function ComparePairRow({
         left={
           <MessageSideContent
             side={left}
-            isSearching={isSearching}
+            query={query}
             expandedIds={expandedIds}
             onToggleCard={onToggleCard}
             onDelete={onDelete}
@@ -753,12 +700,14 @@ export const ComparePairRow = memo(function ComparePairRow({
             onRetryOrphanedUser={onRetryOrphanedUser}
             onEditMessage={onEditMessage}
             anyStreaming={anyStreaming}
+            forceExpanded={leftForceExpanded}
+            matchCount={leftMatchCount}
           />
         }
         right={
           <MessageSideContent
             side={right}
-            isSearching={isSearching}
+            query={query}
             expandedIds={expandedIds}
             onToggleCard={onToggleCard}
             onDelete={onDelete}
@@ -774,6 +723,8 @@ export const ComparePairRow = memo(function ComparePairRow({
             onRetryOrphanedUser={onRetryOrphanedUser}
             onEditMessage={onEditMessage}
             anyStreaming={anyStreaming}
+            forceExpanded={rightForceExpanded}
+            matchCount={rightMatchCount}
           />
         }
       />

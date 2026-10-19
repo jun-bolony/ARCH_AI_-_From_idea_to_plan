@@ -2,35 +2,26 @@
 // gate, top navigation bar, and application routing.
 //
 // Stage 11 additions:
-//   - ErrorBoundary wraps the entire router so any rendering crash is
-//     replaced by a friendly fallback instead of a blank screen.
-//   - useBackendHealth gates the main app behind a WakeUpScreen while
-//     the backend cold-starts on Render (the health hook polls
-//     /api/health until it responds OK).
-//   - GlobalNavBar adds a minimal top bar with the brand and a GitHub
-//     link. It occupies its own fixed-height row above the routed
-//     content.
-//   - Global scrollbar styles are merged into GlobalStyles so every
-//     scrollable surface in the app shares the same slim look.
+//   - ErrorBoundary wraps the entire router.
+//   - useBackendHealth gates the main app behind a WakeUpScreen.
+//   - GlobalNavBar adds a minimal top bar.
+//   - Global scrollbar styles are merged into GlobalStyles.
 //
 // Layout contract for the app shell:
 //   #root is a 100%-height flex column.
 //     - GlobalNavBar: fixed height (auto).
-//     - Main content box: flex: 1, minHeight: 0 (so it can shrink
-//       below its content size when the inner Paper scrolls).
-//   ChatPage's Container therefore uses height: '100%' instead of
-//   height: '100vh' - otherwise it would overflow past the nav bar.
+//     - Main content box: flex: 1, minHeight: 0.
+//   ChatPage's Container uses height: '100%' instead of 'height: 100vh'.
 //
 // Stage 13 (Final polish and adaptivity):
-//   - ChatPage is now loaded via React.lazy and rendered inside a
-//     Suspense boundary whose fallback is the shared LoadingSpinner
-//     (fullScreen variant). This keeps the initial bundle light,
-//     satisfies the roadmap item "React.lazy + Suspense for ChatPage",
-//     and gives the app a single, consistent loading surface for any
-//     future lazy-loaded route.
-//   - No behavioral changes: the router still maps "/" to ChatPage and
-//     "*" redirects to "/". The health gate, layout frame, providers,
-//     and error boundary are untouched.
+//   - ChatPage is loaded via React.lazy inside a Suspense boundary whose
+//     fallback is LoadingSpinner (fullScreen variant).
+//
+// Search highlight styles (new):
+//   - GlobalStyles now also provides the CSS for the <mark> elements
+//     emitted by the Search Session highlighters (see the constants
+//     section below). Both the rehype-based Markdown highlighter and
+//     the HighlightedText component rely on these styles.
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import {
@@ -47,10 +38,7 @@ import WakeUpScreen from './components/common/WakeUpScreen';
 import { useBackendHealth } from './hooks/useBackendHealth';
 import { globalScrollbarStyles } from './styles/scrollbar';
 
-// Stage 13: lazy-loaded page component. ChatPage is the only routed
-// page today, but keeping it behind React.lazy means the chat bundle
-// is not part of the shell's critical path and any future secondary
-// page can be added next to it without re-architecting App.
+// Stage 13: lazy-loaded page component.
 const ChatPage = lazy(() => import('./pages/ChatPage'));
 
 const theme = createTheme({
@@ -72,13 +60,37 @@ const globalStyles = (
           overflow: 'hidden',
         },
       },
+      // Search Session highlight styles.
+      //
+      // mark[data-search-match]           : ordinary match (soft yellow).
+      // mark[data-search-match].current-match : the mark targeted by the
+      //                                      prev/next navigator
+      //                                      (saturated orange).
+      //
+      // The `.current-match` class is managed imperatively by ChatPage
+      // because the current match is determined from the rendered DOM
+      // (single source of truth) and not from any prop that could be
+      // threaded to every consumer. Using a class selector (rather than
+      // inline styles) keeps the two components (HighlightedText and
+      // rehypeSearchHighlight) free of duplicated styling logic.
+      {
+        'mark[data-search-match]': {
+          backgroundColor: 'rgba(255, 213, 79, 0.35)',
+          color: 'inherit',
+          padding: 0,
+          borderRadius: '2px',
+        },
+        'mark[data-search-match].current-match': {
+          backgroundColor: '#ffa726',
+          color: '#000',
+        },
+      },
       globalScrollbarStyles,
     ]}
   />
 );
 
-// Inner shell that owns the health gate and the layout frame. Split out
-// from App so the top-level component remains a thin provider wrapper.
+// Inner shell that owns the health gate and the layout frame.
 function AppShell() {
   const { isBackendReady, elapsedSeconds } = useBackendHealth();
 

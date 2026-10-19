@@ -13,8 +13,8 @@
 // Stage 5 (Summary + Detail):
 //   - Only the summary bullets of a plan are shown in the collapsed state.
 //   - A single button expands/collapses every plan card in the session.
-//   - A search box filters messages by keyword across the FULL message
-//     content (including text hidden inside collapsed plan cards).
+//   - A search box highlights matches across the FULL message content
+//     (including text hidden inside collapsed plan cards).
 //
 // Stage 6 (Local persistence and privacy):
 //   - The chat history is persisted to sessionStorage under the key
@@ -38,190 +38,118 @@
 //
 // Adaptive planning (preferences from feedback):
 //   - Thumbs up / thumbs down ratings feed a lightweight preference
-//     profile. Once it crosses a minimum-signal threshold, a compact
-//     directive block is appended to the system prompt of every
-//     subsequent request.
+//     profile.
 //
 // Stage 10 (Export to working artifacts):
-//   - ExportMenu offers session exports and last-plan exports. All
-//     formatting lives in utils/exportFormats.ts; file writing lives in
-//     utils/fileExport.ts.
+//   - ExportMenu offers session exports and last-plan exports.
 //
 // Session import:
-//   - ImportMenu exposes JSON (lossless) and MD (lossy) imports. The
-//     parsers live in utils/importFormats.ts, the file reading in
-//     utils/fileImport.ts. Import always REPLACES the current session.
+//   - ImportMenu exposes JSON (lossless) and MD (lossy) imports.
 //
-// Stage 11 (UX infrastructure, layout integration):
-//   - App shell renders GlobalNavBar above routed content; this page's
-//     Container uses height: '100%'.
+// Stage 11 (UX infrastructure, layout integration).
 //
-// Selection mode (per-message export):
-//   - Two entry points: the header Export button (pre-selects every
-//     message) and the per-message export trigger.
-//   - In selection mode ChatInput is replaced by a Back / Export pair.
-//   - selectionMode / selectedMessageIds are ephemeral.
+// Selection mode (per-message export).
 //
-// Filter sidebar (inline flex panel):
-//   - The filter sidebar is rendered as an INLINE flex sibling of the
-//     feed, inside the same horizontal flex container that holds the
-//     page's Container. It is NOT a Drawer overlay: opening it shifts
-//     the feed to the right by its own width and leaves the feed fully
-//     interactive while open. The header filter icon toggles the
-//     panel: clicking it while the panel is open closes it again.
-//     Filtering itself is purely visual: hidden turns are removed from
-//     visibleRows but never from UIMessage[] or sessionStorage.
+// Filter sidebar (inline flex panel).
 //
-// History normalization:
-//   - Assistant messages are normalized to a clean human-readable form
-//     before being sent to the API. Raw JSON is never replayed.
+// History normalization.
 //
-// Parse cache:
-//   - parseProjectResponse is invoked at most once per (message id,
-//     message content) pair.
+// Parse cache.
 //
-// Single-scroll feed:
-//   - The message feed (Paper) is the only vertical scroll container.
+// Single-scroll feed.
 //
-// Voice dictation:
-//   - ChatInput owns the microphone UX; errors go through onError.
+// Voice dictation.
 //
-// Success notifications:
-//   - A SuccessSnackbar mirrors the error surface for exports/imports.
+// Success notifications.
 //
 // Navigation rail (right-hand, DeepSeek-style):
 //   - ChatNavRail renders one marker per visible conversation turn
 //     (requests plus orphaned answers). The rail is a pure client-side
 //     navigation aid; active marker is derived from scroll position.
+//   - The rail now shares a fixed flex container with the SearchMatchBar
+//     (see the Search Session block below).
 //
 // Regenerate / retry / edit (post-Stage 15):
-//   - Regenerate: rendered under every finished assistant response in
-//     MessageMetricsBar. Clears the response content and re-streams in
-//     place, keeping the message id (and therefore the compare pairing
-//     and any expandedIds entry) stable. Disabled when the assistant
-//     has no paired user request.
-//   - Retry: rendered in the action row of an orphaned user message
-//     (a user with no assistant reply). Creates a fresh assistant
-//     placeholder after the user and streams into it.
-//   - Edit: rendered in the action row of every user message with
-//     content. Swaps the bubble for an inline editor; submitting
-//     replaces the paired assistant(s) with fresh streaming
-//     placeholders. Downstream messages are NOT removed: this project
-//     rebuilds context per-request and treats each turn as an
-//     independent artifact.
+//   - Regenerate: streams a fresh response into the SAME message id.
+//   - Retry: re-pairs an orphaned user message with a fresh reply.
+//   - Edit: replaces a user message and re-streams its reply(ies).
 //   - All three actions are disabled while any stream is active.
 //
-// Turn pairing source of truth:
-//   - The regenerate / retry / edit handlers need to know, for a given
-//     message, which turn it belongs to and which messages make up that
-//     turn. This is derived from the message list and the
-//     messageId -> turnId map produced by mapMessagesToTurns, rather
-//     than from the raw ConversationTurn objects. This keeps the page
-//     independent of the internal shape of ConversationTurn and only
-//     relies on two stable facts: the messages array itself, and the
-//     message-to-turn mapping.
+// Turn pairing source of truth: derived from `messages` and
+// `messageToTurnMap`, not from the raw ConversationTurn objects.
 //
 // Retry and the timestamp guard (chatFilters.MAX_TURN_JOIN_GAP_MS):
-//   - chatFilters.ts refuses to join a user and an assistant into the
-//     same conversation turn unless their timestamps are within
-//     MAX_TURN_JOIN_GAP_MS (1000 ms) of each other. That guard is what
-//     makes orphaning irreversible in the default flow: a user that
-//     lost its reply long ago cannot silently re-adopt a later reply
-//     that belongs to a different turn.
-//   - Retry on an orphaned user is an EXPLICIT user action to re-pair
-//     that user with a fresh reply. To let the resulting pair be
-//     recognised as a normal, fully-formed turn (and not as two
-//     separate orphaned turns), handleRetryOrphanedUser refreshes the
-//     user's timestamp in the same synchronous block that creates the
-//     new assistant placeholder. The two messages then sit within a
-//     millisecond of each other, well inside the join window.
-//   - Edit already refreshes the user's timestamp, so it does not need
-//     a similar adjustment.
+//   - handleRetryOrphanedUser refreshes the user's timestamp in the
+//     same synchronous block that creates the new assistant placeholder.
 //
-// Scroll-to-bottom button:
-//   - A floating action button anchored to the bottom-right area of
-//     the viewport. It becomes visible whenever the message feed is
-//     scrolled away from its bottom edge (further than
-//     useScrolledUp's BOTTOM_THRESHOLD_PX). Clicking it smooth-scrolls
-//     the feed back to the bottom.
+// Scroll-to-bottom button.
 //
-// Copy buttons:
-//   - Each user request exposes a "Copy request" action inside its
-//     hover action row; it copies the raw message text as plain text.
-//   - Each finished assistant response exposes a "Copy as Markdown"
-//     action below its content, next to the per-message export trigger.
-//     It copies the normalized Markdown rendering of the response
-//     (normalizeAssistantContentForHistory), which mirrors what the
-//     user sees in the parsed card. Copy success and failure are
-//     surfaced through the existing SuccessSnackbar / ErrorSnackbar.
+// Copy buttons.
 //
-// Mermaid viewer (in-UI architecture diagram):
-//   - The header exposes a "View diagram" action (AccountTree icon)
-//     next to Export. It opens MermaidViewerDialog, which renders the
-//     LAST parsed plan of the session as a Mermaid diagram.
-//   - The diagram source is produced by planToMermaid() from
-//     utils/exportFormats.ts (the same formatter used by the
-//     "Last plan as Mermaid diagram" export). No additional schema
-//     work is required.
-//   - The mermaid library itself is loaded lazily by MermaidDiagram
-//     via a dynamic import(), so it lands in its own Vite chunk and
-//     never touches the initial page bundle.
-//   - The button is disabled when no parseable plan exists in the
-//     session (lastPlanMermaidCode === null), matching the gating of
-//     the "Last plan as ..." export items.
+// Mermaid viewer (in-UI architecture diagram).
 //
 // Auto-scroll policy (post-Stage 15 refinement):
-//   - The feed NEVER scrolls on unrelated state changes (rating a
-//     message, deleting a message, toggling a plan card, changing the
-//     search query, opening a dialog, and so on). It scrolls ONLY in
-//     three specific situations:
-//       1. On initial mount, and immediately after a session import,
-//          the feed jumps to the very bottom so the user sees the
-//          latest messages. Both jumps happen before paint (they are
-//          driven by a useLayoutEffect), so no flicker of the top of
-//          the feed is ever visible.
-//       2. While a stream is actively producing output, the feed
-//          keeps the USER REQUEST of the streaming turn at the top of
-//          the viewport (block: 'start', behavior: 'auto'). This
-//          mirrors the navigation-rail behavior: the request stays
-//          pinned at the top, and the response grows in place below
-//          it.
-//       3. The moment a stream finishes, the feed smooth-scrolls to
-//          the USER REQUEST of the turn that just finished
-//          (block: 'start', behavior: 'smooth'), so the user lands on
-//          the same anchor the streaming pass was already targeting.
-//   - The target is always the USER REQUEST of the relevant turn, not
-//     the streaming message itself and not the bottom of the feed.
-//     The request id is resolved through turnInfoByMessage (the same
-//     structure the regenerate / retry / edit handlers rely on), so
-//     orphaned-answer turns gracefully fall back to the assistant
-//     message itself.
-//   - Regenerate and edit are deliberately covered by this policy:
-//     they start a fresh stream into a specific (often older) message
-//     id, and the user should be taken to that request - not yanked
-//     to the very bottom of the session.
-//   - The effect that drives all of this is a useLayoutEffect so that
-//     the mount-time and import-time jumps to the bottom land before
-//     the browser paints the first frame of the feed.
+//   - The feed scrolls ONLY on initial mount, session import, during an
+//     active stream, and at stream completion. Any other message
+//     mutation (rating, deleting, toggling a plan card, search query
+//     change, dialog open, ...) leaves the scroll position untouched.
 //
-// MUI v9 notes:
-//   - TextField uses slotProps.htmlInput / slotProps.input.
-//   - System layout props go through sx.
-//   - Switch.onChange is typed as (ChangeEvent<HTMLInputElement>, boolean).
+// MUI v9 notes.
 //
-// React 19 note:
-//   - The global "JSX" namespace is gone; use explicit ReactNode types.
+// React 19 note: use explicit ReactNode types.
 //
-// v0.13.0 (quota visibility):
-//   - useQuotaStatus() seeds the per-model quota state from
-//     GET /api/quota and keeps it fresh through the SSE quota payload
-//     emitted by the backend just before [DONE].
-//   - A ModelQuotaBadge is rendered next to every model selector
-//     (single: one; compare: one per side). Clicking the badge opens a
-//     popover listing every model with its remaining count.
-//   - When quota state is unavailable (older backend without
-//     /api/quota), the badges are simply not rendered; everything else
-//     keeps working exactly as before.
+// v0.13.0 (quota visibility).
+//
+// Active / inactive slider marks (v0.13.x).
+//
+// Search Session (v0.13.x, NON-DESTRUCTIVE navigator):
+//   - The search input no longer filters the feed. It highlights
+//     matches in place, both in Markdown assistant responses and in
+//     structured plan cards (summary, stack, sections, risks) and user
+//     requests.
+//   - The single source of truth for matches is the DOM: every match
+//     is a <mark data-search-match="true" data-message-id="...">.
+//     ChatPage counts them with querySelectorAll inside a layout
+//     effect, so per-message and per-turn counters are always in sync
+//     with what the user actually sees.
+//   - A SearchInput in the header shows "x / y" plus prev / next
+//     buttons. On focus it selects the full current query so the user
+//     can immediately overwrite it.
+//   - Prev / next navigation walks the matches in document order
+//     (which matches the reading order: user request first, then the
+//     left side of a compare pair, then the right side).
+//   - A SearchMatchBar is rendered to the LEFT of the ChatNavRail
+//     inside a shared fixed flex container. It is only rendered when
+//     the rail is visible (same breakpoint, same visibility rule) AND
+//     the current query yields at least one match. Each match-bar row
+//     mirrors the corresponding rail row and shows the match count of
+//     that conversation turn.
+//   - Navigating to a match inside a collapsed card force-expands
+//     that card (via searchForceExpandedId, independent of the user's
+//     own expandedIds). Moving away collapses the previous
+//     force-expanded card automatically. Clearing the query or
+//     switching to another match always restores the user's original
+//     expansion state.
+//   - While the search is active (query non-empty), the CSS-grid
+//     expansion transition on IdeaCard is disabled, so scrollIntoView
+//     always targets the final layout.
+//   - The collapsed IdeaCard header shows a colored "N matches" badge
+//     when it contains hidden matches. The card itself is NOT opened
+//     by typing a query.
+//   - The old "No messages match your search" placeholder is gone:
+//     the search no longer hides messages. A placeholder is still
+//     shown when the FilterSidebar hides every message.
+//   - The filter header icon is disabled while the session is empty.
+//
+// Search effect ordering (fix for the "Cannot access 'visibleRows'
+// before initialization" crash):
+//   - Effect 1 (reset on query change) is declared early: it does not
+//     reference visibleRows, so it can live above the visibleRows memo.
+//   - Effects 2, 3 and 4 (match counting, current-class application
+//     and deferred scroll) are declared AFTER the visibleRows memo,
+//     because their dependency arrays reference visibleRows. Declaring
+//     them above its definition would hit the const declaration's
+//     temporal dead zone and throw a ReferenceError at render time.
 import {
   useCallback,
   useEffect,
@@ -245,13 +173,11 @@ import {
   FormControl,
   FormControlLabel,
   IconButton,
-  InputAdornment,
   InputLabel,
   MenuItem,
   Paper,
   Select,
   Switch,
-  TextField,
   Tooltip,
   Typography,
 } from '@mui/material';
@@ -262,7 +188,6 @@ import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import FilterListIcon from '@mui/icons-material/FilterList';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import SearchIcon from '@mui/icons-material/Search';
 import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
 import TuneIcon from '@mui/icons-material/Tune';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
@@ -279,7 +204,10 @@ import {
 import MermaidViewerDialog from '../components/chat/MermaidViewerDialog';
 import ModelQuotaBadge from '../components/chat/ModelQuotaBadge';
 import type { ModelQuotaEntry } from '../components/chat/ModelQuotaBadge';
+import type { RangeMark } from '../components/chat/RangeFilterControl';
 import ScrollToBottomButton from '../components/chat/ScrollToBottomButton';
+import SearchInput from '../components/chat/SearchInput';
+import SearchMatchBar from '../components/chat/SearchMatchBar';
 import SessionDashboard from '../components/chat/SessionDashboard';
 import type { SessionStats } from '../components/chat/SessionDashboard';
 import SystemPromptViewer from '../components/chat/SystemPromptViewer';
@@ -342,16 +270,7 @@ import {
 import type { RenderedMessage, RenderRow } from './chatPageHelpers';
 
 // Per-turn pairing info used by the regenerate / retry / edit handlers
-// and by the auto-scroll effect. Each message id (both user and
-// assistant) maps to the turn it belongs to, exposing the turn's user
-// id (or null when the turn is an orphaned answer) and the list of
-// assistant ids in that turn (in feed order).
-//
-// The map is built from the messages array and the messageId -> turnId
-// map, NOT from the raw ConversationTurn objects. This keeps the page
-// independent of the internal shape of ConversationTurn from
-// chatFilters.ts: only two stable contracts are relied upon, namely the
-// messages array and the message-to-turn mapping.
+// and by the auto-scroll effect.
 interface TurnInfo {
   userId: string | null;
   assistantIds: string[];
@@ -361,9 +280,6 @@ function ChatPage() {
   const [messages, setMessages] = useState<UIMessage[]>(() => loadHistory());
   const [isStreaming, setIsStreaming] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  // Success notification. Feeds SuccessSnackbar. Two producers:
-  //   - handleExported: set after saveTextFile resolves with a name.
-  //   - applyImportedSession: set with the count of restored messages.
   const [successMessage, setSuccessMessage] = useState('');
   const [selectedModel, setSelectedModel] = useState<string>(
     AVAILABLE_MODELS[0].value,
@@ -375,9 +291,7 @@ function ChatPage() {
     loadPromptSettings(),
   );
   const [isPromptDialogOpen, setIsPromptDialogOpen] = useState(false);
-  // Mermaid viewer dialog (session-level, shows the LAST parsed plan).
   const [isMermaidDialogOpen, setIsMermaidDialogOpen] = useState(false);
-  // Stage 8: compare mode state.
   const [compareMode, setCompareMode] = useState(false);
   const [compareModelA, setCompareModelA] = useState<string>(
     DEFAULT_COMPARE_MODEL_A,
@@ -385,66 +299,127 @@ function ChatPage() {
   const [compareModelB, setCompareModelB] = useState<string>(
     DEFAULT_COMPARE_MODEL_B,
   );
-  // Per-pair diff mode. Keys are comparePairId values.
   const [diffModePairs, setDiffModePairs] = useState<Set<string>>(new Set());
-  // Selection mode (per-message export).
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(
     new Set(),
   );
-  // Filter sidebar state. The sidebar is an inline flex panel, so
-  // opening it shifts the feed horizontally instead of overlaying it.
-  // The header icon toggles it: clicking the icon while the panel is
-  // open closes it again.
   const [filters, setFilters] = useState<ChatFilters>(() => ({
     ...DEFAULT_FILTERS,
   }));
   const [isFilterSidebarOpen, setIsFilterSidebarOpen] = useState(false);
-  // Import staging.
   const [pendingImport, setPendingImport] = useState<ImportResult | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // v0.13.0: per-model quota state. The hook seeds itself from
-  // GET /api/quota on mount and is refreshed in-place by the SSE quota
-  // payload emitted just before [DONE].
+  // --- Search session state ---------------------------------------------
+  const [totalMatches, setTotalMatches] = useState(0);
+  const [matchCountByMessage, setMatchCountByMessage] = useState<
+    Map<string, number>
+  >(() => new Map());
+  const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
+  const [searchForceExpandedId, setSearchForceExpandedId] = useState<
+    string | null
+  >(null);
+  const pendingScrollToMatchRef = useRef(false);
+
+  // --- End search session state -----------------------------------------
+
   const { quota, applyStreamQuota } = useQuotaStatus();
 
-  // Holds the AbortController for the currently running stream.
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Per-message parse cache.
   const parseCacheRef = useRef<
     Map<string, { content: string; parsed: ProjectResponse | null }>
   >(new Map());
 
-  // Tracks which message ids were in the isStreaming state in the
-  // PREVIOUS render. Used by the auto-scroll effect below to detect the
-  // exact moment a stream finishes (transition true -> false) so the
-  // feed only re-scrolls when it actually has to. This ref never feeds
-  // into rendering and is never persisted.
   const prevStreamingIdsRef = useRef<Set<string>>(new Set());
 
-  // One-shot "jump to the bottom" signal. Initialized to true so the
-  // auto-scroll effect scrolls to the very bottom on the FIRST render
-  // after mount (the initial sessionStorage restore). Set to true again
-  // by applyImportedSession so the same jump runs after a session
-  // import. The auto-scroll effect resets the flag to false once it has
-  // honored it. This is what gives the feed a stable, flicker-free
-  // "always start at the bottom" behavior on reload and on import
-  // without interfering with the streaming-only scroll policy.
   const pendingScrollToBottomRef = useRef(true);
 
-  // Tracks whether the feed is scrolled away from its bottom edge.
-  // Drives the visibility of the floating scroll-to-bottom button.
   const isScrolledUp = useScrolledUp(scrollContainerRef);
 
-  // Persist the chat history to sessionStorage on every settled change.
-  // Persistence is skipped while a response is streaming.
   useEffect(() => {
     if (!isStreaming) {
       saveHistory(messages);
     }
   }, [messages, isStreaming]);
+
+  // --- Search session effects (part 1) ----------------------------------
+  //
+  // Effect 1: reset the search navigation state whenever the query
+  // changes. The remaining search effects (Effects 2, 3, 4 - match
+  // counting, current-class application and deferred scroll) are
+  // declared further below, AFTER the visibleRows memo they depend on
+  // is computed. See the "Search session effects (part 2)" block.
+  useEffect(() => {
+    setSearchForceExpandedId(null);
+    setCurrentMatchIndex(0);
+    pendingScrollToMatchRef.current = false;
+  }, [searchQuery]);
+
+  // --- End search session effects (part 1) ------------------------------
+
+  // --- Search session navigation ----------------------------------------
+
+  const navigateToMatch = useCallback(
+    (targetIndex: number): void => {
+      if (totalMatches === 0) {
+        return;
+      }
+      const container = scrollContainerRef.current;
+      if (!container) {
+        return;
+      }
+      const marks = container.querySelectorAll<HTMLElement>(
+        'mark[data-search-match]',
+      );
+      if (marks.length === 0) {
+        return;
+      }
+      const clamped =
+        ((targetIndex % marks.length) + marks.length) % marks.length;
+      const targetMark = marks[clamped];
+      const messageId = targetMark.getAttribute('data-message-id');
+      if (!messageId) {
+        return;
+      }
+
+      setCurrentMatchIndex(clamped);
+
+      const userExpanded = expandedIds.has(messageId);
+      if (!userExpanded) {
+        // Force this card open so the match is visible.
+        setSearchForceExpandedId(messageId);
+      } else if (
+        searchForceExpandedId !== null &&
+        searchForceExpandedId !== messageId
+      ) {
+        // The previously force-expanded card is no longer the target
+        // and the target card is already open by the user. Collapse
+        // the previous forced card.
+        setSearchForceExpandedId(null);
+      }
+
+      pendingScrollToMatchRef.current = true;
+    },
+    [totalMatches, expandedIds, searchForceExpandedId],
+  );
+
+  const handleNextMatch = useCallback((): void => {
+    if (totalMatches === 0) {
+      return;
+    }
+    navigateToMatch(currentMatchIndex + 1);
+  }, [totalMatches, currentMatchIndex, navigateToMatch]);
+
+  const handlePrevMatch = useCallback((): void => {
+    if (totalMatches === 0) {
+      return;
+    }
+    navigateToMatch(currentMatchIndex - 1);
+  }, [totalMatches, currentMatchIndex, navigateToMatch]);
+
+  // --- End search session navigation ------------------------------------
 
   const handleModelChange = useCallback(
     (event: SelectChangeEvent<string>): void => {
@@ -465,6 +440,11 @@ function ChatPage() {
     setMessages([]);
     setExpandedIds(new Set());
     setSearchQuery('');
+    setSearchForceExpandedId(null);
+    setCurrentMatchIndex(0);
+    setTotalMatches(0);
+    setMatchCountByMessage(new Map());
+    pendingScrollToMatchRef.current = false;
     setDiffModePairs(new Set());
     setSelectionMode(false);
     setSelectedMessageIds(new Set());
@@ -491,8 +471,6 @@ function ChatPage() {
     [],
   );
 
-  // --- Mermaid viewer handlers ------------------------------------------
-
   const handleOpenMermaidDialog = useCallback((): void => {
     setIsMermaidDialogOpen(true);
   }, []);
@@ -501,12 +479,8 @@ function ChatPage() {
     setIsMermaidDialogOpen(false);
   }, []);
 
-  // --- End Mermaid viewer handlers --------------------------------------
-
   const systemPrompt = promptSettings.prompt;
 
-  // Adaptive planning: derive the preference profile from the current
-  // messages and, if it is ready, format it as a short directive block.
   const preferenceProfile = useMemo(
     () => computePreferenceProfile(messages),
     [messages],
@@ -517,9 +491,6 @@ function ChatPage() {
     [preferenceProfile],
   );
 
-  // v0.13.0: flattened list of quota entries for the badge popover.
-  // Built from the current quota state; returns an empty array when the
-  // quota has not been loaded (older backend or transient fetch error).
   const allQuotaEntries = useMemo<ModelQuotaEntry[]>(() => {
     if (!quota) {
       return [];
@@ -532,11 +503,6 @@ function ChatPage() {
     }));
   }, [quota]);
 
-  // --- Filter sidebar handlers ------------------------------------------
-
-  // The header filter icon toggles the inline panel: clicking it while
-  // the panel is open closes it again. The Close button inside the
-  // panel uses handleCloseFilters and always closes.
   const handleToggleFilters = useCallback((): void => {
     setIsFilterSidebarOpen((prev) => !prev);
   }, []);
@@ -549,14 +515,10 @@ function ChatPage() {
     setFilters(next);
   }, []);
 
-  // --- End filter sidebar handlers --------------------------------------
-
-  // Aborts the currently running stream (if any).
   const handleStop = useCallback((): void => {
     abortControllerRef.current?.abort();
   }, []);
 
-  // Removes a single message from the feed.
   const handleDeleteMessage = useCallback((id: string): void => {
     setMessages((prev) => prev.filter((m) => m.id !== id));
     setExpandedIds((prev) => {
@@ -569,9 +531,6 @@ function ChatPage() {
     });
   }, []);
 
-  // Smooth-scrolls the feed to its bottom edge. Used by the floating
-  // scroll-to-bottom button. The scroll container is the only vertical
-  // scroll owner of the page.
   const handleScrollToBottom = useCallback((): void => {
     const container = scrollContainerRef.current;
     if (!container) {
@@ -580,12 +539,6 @@ function ChatPage() {
     container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
   }, []);
 
-  // Copies a single message to the system clipboard.
-  //   - user request -> raw content as plain text
-  //   - assistant    -> normalized Markdown rendering
-  //     (normalizeAssistantContentForHistory: plan -> compact Markdown,
-  //     answer -> parsed.text, unparsed -> raw content)
-  // Success and failure are surfaced through the existing snackbars.
   const handleCopyMessage = useCallback(
     async (id: string): Promise<void> => {
       const message = messages.find((m) => m.id === id);
@@ -606,7 +559,6 @@ function ChatPage() {
     [messages],
   );
 
-  // Per-pair diff mode toggle.
   const handleToggleDiffMode = useCallback((pairId: string): void => {
     if (!pairId) {
       return;
@@ -622,7 +574,6 @@ function ChatPage() {
     });
   }, []);
 
-  // Feedback handler: attaches or clears the per-message rating.
   const handleMessageFeedback = useCallback(
     (id: string, feedback: MessageFeedback | undefined): void => {
       setMessages((prev) =>
@@ -631,8 +582,6 @@ function ChatPage() {
     },
     [],
   );
-
-  // --- Selection mode handlers ------------------------------------------
 
   const handleEnterSelectionMode = useCallback(
     (preSelectedIds: string[]): void => {
@@ -675,29 +624,20 @@ function ChatPage() {
     [messages, selectedMessageIds],
   );
 
-  // --- End selection mode handlers --------------------------------------
-
-  // --- Export success handler -------------------------------------------
-
   const handleExported = useCallback((filename: string): void => {
     setSuccessMessage(`Saved as "${filename}".`);
   }, []);
 
-  // --- End export success handler ---------------------------------------
-
-  // --- Import handlers --------------------------------------------------
-
   const applyImportedSession = useCallback((result: ImportResult): void => {
-    // Mark the next commit as a "jump to the bottom" pass. The
-    // auto-scroll effect will honor this flag before applying its
-    // streaming heuristic, so the user always lands at the very bottom
-    // of the freshly imported feed. The flag is set BEFORE setMessages
-    // so the effect sees it on the same commit that carries the new
-    // message array.
     pendingScrollToBottomRef.current = true;
     setMessages(result.messages);
     setExpandedIds(new Set());
     setSearchQuery('');
+    setSearchForceExpandedId(null);
+    setCurrentMatchIndex(0);
+    setTotalMatches(0);
+    setMatchCountByMessage(new Map());
+    pendingScrollToMatchRef.current = false;
     setDiffModePairs(new Set());
     setSelectionMode(false);
     setSelectedMessageIds(new Set());
@@ -738,25 +678,6 @@ function ChatPage() {
     setPendingImport(null);
   }, []);
 
-  // --- End import handlers ----------------------------------------------
-
-  // --- Streaming helper -------------------------------------------------
-  //
-  // Streams a completion into the message with the given id. Handles
-  // latency measurement, usage extraction, error surfacing, the metrics
-  // write-back, the isStreaming flag, and the cleanup of empty
-  // placeholders. It does NOT manage abortControllerRef or the global
-  // isStreaming flag: callers do that, because compare mode runs two
-  // streams in parallel under a single controller.
-  //
-  // This helper is the single point where streamChat() is invoked. All
-  // three send-like flows (handleSend, handleRegenerate,
-  // handleRetryOrphanedUser) and the edit flow (handleEditMessage) route
-  // through it.
-  //
-  // v0.13.0: the quota callback from the stream folds the post-consume
-  // remaining count for the model into the quota state without a
-  // round-trip to /api/quota.
   const runStreamToMessage = useCallback(
     async (
       targetId: string,
@@ -823,12 +744,8 @@ function ChatPage() {
     [applyStreamQuota],
   );
 
-  // --- End streaming helper ---------------------------------------------
-
   const handleSend = useCallback(
     async (text: string): Promise<void> => {
-      // A new send starts a new turn. Reset the filters and close the
-      // sidebar so a stale filter can never hide the streaming reply.
       setFilters({ ...DEFAULT_FILTERS });
       setIsFilterSidebarOpen(false);
 
@@ -911,7 +828,6 @@ function ChatPage() {
         return;
       }
 
-      // Single mode.
       const assistantId = generateId();
       const assistantPlaceholder: UIMessage = {
         id: assistantId,
@@ -999,11 +915,6 @@ function ChatPage() {
     [renderedMessages],
   );
 
-  // Mermaid source for the LAST parsed plan in the session, or null
-  // when no plan has been produced yet. Walks renderedMessages from the
-  // end so it reuses the parse cache rather than re-parsing the raw
-  // message list. This is the same traversal pattern used for
-  // planIds above.
   const lastPlanMermaidCode = useMemo<string | null>(() => {
     for (let i = renderedMessages.length - 1; i >= 0; i -= 1) {
       const entry = renderedMessages[i];
@@ -1039,18 +950,6 @@ function ChatPage() {
     });
   }, [planIds]);
 
-  const trimmedQuery = searchQuery.trim().toLowerCase();
-  const isSearching = trimmedQuery.length > 0;
-
-  // --- Filtering pipeline -----------------------------------------------
-  //
-  // The sidebar filters are applied to conversation turns, not to
-  // individual messages.
-  //
-  // The parsed kind for each assistant message is sourced from the
-  // renderedMessages parse cache above, so the turn builder never has
-  // to parse raw assistant content itself. This keeps the single-parse
-  // guarantee of the page intact even when the kind filter is in use.
   const conversationTurns = useMemo(
     () => {
       const parsedKinds = new Map<string, ParsedMessageKind>();
@@ -1067,26 +966,9 @@ function ChatPage() {
     [conversationTurns],
   );
 
-  // Per-message turn info. Used by the regenerate / retry / edit
-  // handlers, by computeHasPair below, and by the auto-scroll effect.
-  //
-  // The map is built directly from the messages array plus the
-  // messageId -> turnId map, rather than from the raw ConversationTurn
-  // objects. This is deliberate: it makes the page independent of the
-  // internal shape of ConversationTurn and only depends on two stable
-  // contracts:
-  //   1. The messages array (each entry has id / role).
-  //   2. The messageId -> turnId map from mapMessagesToTurns.
-  //
-  // This is also what fixes the previous runtime crash
-  // ("turn.assistantIds is not iterable"): the old implementation
-  // assumed that every ConversationTurn exposes an iterable
-  // assistantIds field, which turned out not to be the case.
   const turnInfoByMessage = useMemo<Map<string, TurnInfo>>(() => {
     const map = new Map<string, TurnInfo>();
 
-    // Step 1: group message ids by turn id, remembering which message
-    // is the user request and which ones are assistant replies.
     const turnGroups = new Map<
       string,
       { userId: string | null; assistantIds: string[] }
@@ -1095,20 +977,14 @@ function ChatPage() {
     for (const message of messages) {
       const turnId = messageToTurnMap.get(message.id);
       if (!turnId) {
-        // A message that did not get assigned to a turn (should not
-        // happen in practice). Skip it rather than emit a broken entry.
         continue;
       }
-
       let group = turnGroups.get(turnId);
       if (!group) {
         group = { userId: null, assistantIds: [] };
         turnGroups.set(turnId, group);
       }
-
       if (message.role === 'user') {
-        // First user message wins if several somehow land in the same
-        // turn. With a well-formed turn structure this never happens.
         if (group.userId === null) {
           group.userId = message.id;
         }
@@ -1117,9 +993,6 @@ function ChatPage() {
       }
     }
 
-    // Step 2: flatten into the messageId -> TurnInfo map. Every message
-    // in a turn (user and assistant) maps to the SAME TurnInfo object,
-    // so consumers can compare pairing info by reference if needed.
     for (const group of turnGroups.values()) {
       const info: TurnInfo = {
         userId: group.userId,
@@ -1136,11 +1009,6 @@ function ChatPage() {
     return map;
   }, [messages, messageToTurnMap]);
 
-  // Whether a message has a paired counterpart in its turn:
-  //   - for an assistant: a user request exists in the same turn
-  //   - for a user: at least one assistant reply exists in the same turn
-  // Returns false for messages that could not be assigned to a turn
-  // (defensive; does not happen in practice).
   const computeHasPair = useCallback(
     (msg: UIMessage): boolean => {
       const info = turnInfoByMessage.get(msg.id);
@@ -1155,42 +1023,6 @@ function ChatPage() {
     [turnInfoByMessage],
   );
 
-  // --- Auto-scroll effect ------------------------------------------------
-  //
-  // The feed must scroll ONLY in three specific situations:
-  //
-  //   1. On initial mount, and immediately after a session import, the
-  //      feed jumps to the very bottom so the user sees the latest
-  //      messages. This is driven by pendingScrollToBottomRef, which
-  //      starts as true (mount) and is set back to true by
-  //      applyImportedSession (import).
-  //
-  //   2. While a stream is actively producing output, the feed brings
-  //      the USER REQUEST of the streaming turn to the top of the
-  //      viewport (block: 'start', behavior: 'auto'). This mirrors the
-  //      navigation-rail behavior and keeps the request pinned at the
-  //      top while the response grows in place below it.
-  //
-  //   3. The moment a stream finishes, the feed smooth-scrolls to the
-  //      USER REQUEST of the turn that just finished
-  //      (block: 'start', behavior: 'smooth').
-  //
-  // Any other message mutation (rating a message, deleting a message,
-  // toggling a plan card, opening a dialog, changing the search query,
-  // ...) leaves the scroll position untouched. That is what removes
-  // the spurious "jump to the bottom" the feed used to perform on
-  // every feedback / delete / edit / regenerate change.
-  //
-  // The effect is a useLayoutEffect so both the mount-time jump and the
-  // import-time jump land BEFORE the browser paints, eliminating any
-  // one-frame flash of the top of the feed.
-  //
-  // The target of cases 2 and 3 is resolved through turnInfoByMessage
-  // (the same structure the regenerate / retry / edit handlers rely
-  // on), so orphaned-answer turns gracefully fall back to the assistant
-  // message itself. For compare pairs both sides share a single DOM
-  // row anchored to the left assistant, and the user request is its
-  // own single row, so the request anchor is unambiguous.
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) {
@@ -1207,20 +1039,12 @@ function ChatPage() {
     const prevStreamingIds = prevStreamingIdsRef.current;
     prevStreamingIdsRef.current = currentStreamingIds;
 
-    // Priority 1: pending scroll-to-bottom (initial mount or import).
-    // Honor the flag before classifying the update, then clear it so
-    // the next pass falls through to the streaming heuristic.
     if (pendingScrollToBottomRef.current) {
       pendingScrollToBottomRef.current = false;
       container.scrollTop = container.scrollHeight;
       return;
     }
 
-    // Resolves a message id to the DOM anchor of the row that should be
-    // scrolled into view. For a compare pair the anchor lives on the
-    // first message of the pair (the row id in MessageRows is
-    // anchorDomId(left.message.id)), so we collapse to the first
-    // message with the same comparePairId.
     const resolveAnchorId = (messageId: string): string | null => {
       const message = messages.find((m) => m.id === messageId);
       if (!message) {
@@ -1235,16 +1059,11 @@ function ChatPage() {
       return message.id;
     };
 
-    // Resolves a message id to the id of the user request of its turn,
-    // falling back to the message itself when the turn is an orphaned
-    // answer (no user in the turn).
     const resolveRequestId = (messageId: string): string => {
       const info = turnInfoByMessage.get(messageId);
       return info?.userId ?? messageId;
     };
 
-    // Case 1: a stream is currently in progress. Pin the user request
-    // of the streaming turn at the top of the viewport.
     if (currentStreamingIds.size > 0) {
       const firstStreamingId = Array.from(currentStreamingIds)[0];
       if (firstStreamingId) {
@@ -1260,7 +1079,6 @@ function ChatPage() {
       return;
     }
 
-    // Case 2: a stream just finished in this render.
     const justFinishedIds: string[] = [];
     for (const id of prevStreamingIds) {
       if (!currentStreamingIds.has(id) && messages.some((m) => m.id === id)) {
@@ -1269,7 +1087,6 @@ function ChatPage() {
     }
 
     if (justFinishedIds.length === 0) {
-      // Case 3: no streaming and nothing finished. Do not scroll.
       return;
     }
 
@@ -1288,8 +1105,6 @@ function ChatPage() {
     }
     element.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [messages, turnInfoByMessage]);
-
-  // --- End auto-scroll effect --------------------------------------------
 
   const filtersActive = isFiltersActive(filters);
   const activeFilterCount = countActiveFilters(filters);
@@ -1314,8 +1129,6 @@ function ChatPage() {
     return ids;
   }, [messageToTurnMap, visibleTurnIds]);
 
-  // Model ids that actually appear in the current session; used to
-  // populate the model checkbox list in the sidebar.
   const usedModels = useMemo<string[]>(() => {
     const set = new Set<string>();
     for (const message of messages) {
@@ -1326,35 +1139,39 @@ function ChatPage() {
     return Array.from(set);
   }, [messages]);
 
-  // Raw per-turn numeric series used by the two range filter sliders.
-  // Both arrays include only turns that actually carry the relevant
-  // metric, so the histogram reflects the real distribution instead of
-  // being flattened by a pile of zeroes.
-  const tokenValues = useMemo<number[]>(() => {
-    const values: number[] = [];
+  const tokenMarks = useMemo<RangeMark[]>(() => {
+    const marks: RangeMark[] = [];
     for (const turn of conversationTurns) {
       if (turn.totalTokens > 0) {
-        values.push(turn.totalTokens);
+        marks.push({
+          value: turn.totalTokens,
+          active: visibleTurnIds === null || visibleTurnIds.has(turn.id),
+        });
       }
     }
-    return values;
-  }, [conversationTurns]);
+    return marks;
+  }, [conversationTurns, visibleTurnIds]);
 
-  const latencyValues = useMemo<number[]>(() => {
-    const values: number[] = [];
+  const latencyMarks = useMemo<RangeMark[]>(() => {
+    const marks: RangeMark[] = [];
     for (const turn of conversationTurns) {
       if (turn.maxLatencyMs !== null && turn.maxLatencyMs > 0) {
-        values.push(turn.maxLatencyMs);
+        marks.push({
+          value: turn.maxLatencyMs,
+          active: visibleTurnIds === null || visibleTurnIds.has(turn.id),
+        });
       }
     }
-    return values;
-  }, [conversationTurns]);
+    return marks;
+  }, [conversationTurns, visibleTurnIds]);
 
   const filterResultCount =
     visibleTurnIds !== null
       ? visibleTurnIds.size
       : conversationTurns.length;
 
+  // Search no longer participates in filtering: matches are highlighted
+  // in place. visibleRows only reflects FilterSidebar visibility.
   const visibleRows = useMemo(() => {
     let rows = renderedRows;
     if (visibleMessageIds !== null) {
@@ -1362,38 +1179,149 @@ function ChatPage() {
         row.sides.every((side) => visibleMessageIds.has(side.message.id)),
       );
     }
-    if (trimmedQuery) {
-      rows = rows.filter((row) =>
-        row.sides.some(({ message }) =>
-          message.content.toLowerCase().includes(trimmedQuery),
-        ),
-      );
-    }
     return rows;
-  }, [renderedRows, trimmedQuery, visibleMessageIds]);
+  }, [renderedRows, visibleMessageIds]);
 
-  // --- End filtering pipeline -------------------------------------------
-
-  // --- Regenerate / retry / edit ----------------------------------------
+  // --- Search session effects (part 2) ----------------------------------
   //
-  // Regenerate: clears an assistant response and streams a fresh one
-  // into the SAME message id. The paired user request is taken from the
-  // turn structure. The assistant's own model is reused so that in a
-  // compare pair only that side is retried with its original model.
+  // Effects 2, 3 and 4 are declared HERE, after visibleRows is computed,
+  // because their dependency arrays reference that memo. Declaring them
+  // above the `const visibleRows = useMemo(...)` line would hit the
+  // const declaration's temporal dead zone and throw a ReferenceError
+  // ("Cannot access 'visibleRows' before initialization") at render
+  // time. Effect 1 (query reset) is declared earlier and does not need
+  // visibleRows, so it lives with the search state block.
+
+  // Effect 2: recompute match counts from the DOM. The DOM is the
+  // single source of truth: marks are emitted by HighlightedText and
+  // rehypeSearchHighlight, and every visible message contributes its
+  // marks in document order.
+  //
+  // Deliberately NOT depending on currentMatchIndex or expandedIds:
+  // depending on them would cause a render loop (the effect sets
+  // currentMatchIndex, which would re-trigger it). visibleRows and
+  // searchQuery are the only inputs that can change the set of marks.
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || !searchQuery.trim()) {
+      setTotalMatches(0);
+      setMatchCountByMessage(new Map());
+      setCurrentMatchIndex(0);
+      return;
+    }
+    const marks = container.querySelectorAll<HTMLElement>(
+      'mark[data-search-match]',
+    );
+    const byMessage = new Map<string, number>();
+    marks.forEach((mark) => {
+      const id = mark.getAttribute('data-message-id');
+      if (id) {
+        byMessage.set(id, (byMessage.get(id) ?? 0) + 1);
+      }
+    });
+    setTotalMatches(marks.length);
+    setMatchCountByMessage(byMessage);
+    setCurrentMatchIndex((prev) =>
+      Math.min(prev, Math.max(0, marks.length - 1)),
+    );
+  }, [visibleRows, searchQuery]);
+
+  // Effect 3: apply the current-match CSS class to the mark at the
+  // current index. Uses useLayoutEffect so the class is on the DOM
+  // before the browser paints.
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    container
+      .querySelectorAll<HTMLElement>('mark.current-match')
+      .forEach((mark) => mark.classList.remove('current-match'));
+    if (!searchQuery.trim() || totalMatches === 0) {
+      return;
+    }
+    const marks = container.querySelectorAll<HTMLElement>(
+      'mark[data-search-match]',
+    );
+    const current = marks[currentMatchIndex];
+    if (current) {
+      current.classList.add('current-match');
+    }
+  }, [currentMatchIndex, totalMatches, searchQuery, visibleRows]);
+
+  // Effect 4: perform the deferred smooth scroll after the search
+  // navigator commits a new match index or forces a new card to expand.
+  // Runs after Effect 3, so the current-match class is already on the
+  // correct mark and scrollIntoView targets the final layout (the
+  // expanded card has already been rendered by this point because
+  // IdeaCard is a child component and its DOM updates before parent
+  // layout effects run).
+  useLayoutEffect(() => {
+    if (!pendingScrollToMatchRef.current) {
+      return;
+    }
+    if (!searchQuery.trim() || totalMatches === 0) {
+      pendingScrollToMatchRef.current = false;
+      return;
+    }
+    const container = scrollContainerRef.current;
+    if (!container) {
+      pendingScrollToMatchRef.current = false;
+      return;
+    }
+    const marks = container.querySelectorAll<HTMLElement>(
+      'mark[data-search-match]',
+    );
+    const target = marks[currentMatchIndex];
+    if (target) {
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    pendingScrollToMatchRef.current = false;
+  }, [
+    currentMatchIndex,
+    searchForceExpandedId,
+    totalMatches,
+    searchQuery,
+  ]);
+
+  // --- End search session effects (part 2) ------------------------------
+
+  // --- Search match aggregation per anchor -----------------------------
+
+  // Map anchorDomId(messageId) -> messageId, so each NavAnchor can be
+  // mapped back to the underlying message and, through that, to its
+  // conversation turn.
+  const anchorMessageIdMap = useMemo<Map<string, string>>(() => {
+    const map = new Map<string, string>();
+    for (const message of messages) {
+      map.set(anchorDomId(message.id), message.id);
+    }
+    return map;
+  }, [messages]);
+
+  const matchCountByTurn = useMemo<Map<string, number>>(() => {
+    const map = new Map<string, number>();
+    for (const [messageId, count] of matchCountByMessage) {
+      const turnId = messageToTurnMap.get(messageId);
+      if (turnId) {
+        map.set(turnId, (map.get(turnId) ?? 0) + count);
+      }
+    }
+    return map;
+  }, [matchCountByMessage, messageToTurnMap]);
+
+  // --- End search match aggregation per anchor -------------------------
+
   const handleRegenerate = useCallback(
     async (assistantId: string): Promise<void> => {
       const target = messages.find((m) => m.id === assistantId);
       if (!target || target.role !== 'assistant' || target.isStreaming) {
         return;
       }
-
       const info = turnInfoByMessage.get(assistantId);
       if (!info || info.userId === null) {
-        // Orphaned assistant: the button is disabled upstream; this is
-        // a defensive guard.
         return;
       }
-
       const userIdx = messages.findIndex((m) => m.id === info.userId);
       if (userIdx < 0) {
         return;
@@ -1410,7 +1338,6 @@ function ChatPage() {
         preferenceBlock,
       );
 
-      // Clear the response in place and start a fresh stream.
       setMessages((prev) =>
         prev.map((m) =>
           m.id === assistantId
@@ -1451,21 +1378,6 @@ function ChatPage() {
     ],
   );
 
-  // Retry (orphaned user): creates a fresh assistant placeholder right
-  // after the user and streams into it. Always single mode with the
-  // currently selected model; compare mode fan-out is reserved for
-  // handleSend.
-  //
-  // Timestamp refresh: the conversation-turn builder in chatFilters.ts
-  // refuses to join a user and an assistant into the same turn unless
-  // their timestamps are within MAX_TURN_JOIN_GAP_MS (1000 ms) of each
-  // other. An orphaned user, by definition, lost its reply long ago,
-  // so its stored timestamp is stale. We refresh it in the same
-  // synchronous block that creates the assistant placeholder, so the
-  // new pair is recognised as a fully-formed turn (not as two separate
-  // orphaned turns). The message id is preserved, so every id-based
-  // piece of state (expandedIds, selectedMessageIds, navigation
-  // anchors) continues to work unchanged.
   const handleRetryOrphanedUser = useCallback(
     async (userId: string): Promise<void> => {
       const userIdx = messages.findIndex((m) => m.id === userId);
@@ -1490,9 +1402,6 @@ function ChatPage() {
         role: 'assistant',
         content: '',
         isStreaming: true,
-        // Placed one millisecond after the refreshed user timestamp so
-        // the pair is ordered consistently even if the system clock
-        // resolution is coarse. Well within the join window.
         timestamp: refreshedTimestamp + 1,
         modelId: selectedModel,
       };
@@ -1537,17 +1446,6 @@ function ChatPage() {
     [messages, systemPrompt, selectedModel, preferenceBlock, runStreamToMessage],
   );
 
-  // Edit (user): replaces the user content, removes the paired
-  // assistant(s), and streams fresh responses into new placeholders.
-  // The historical mode is derived from the turn structure, not from the
-  // current compareMode toggle: if the old turn had two assistants, we
-  // stream two new ones (using the historical model ids in order); if it
-  // had one, we stream one. Downstream messages are preserved (scoped
-  // edit).
-  //
-  // The updated user already receives a fresh timestamp, so the new
-  // placeholders join it automatically inside the join window; no extra
-  // timestamp handling is required here.
   const handleEditMessage = useCallback(
     async (userId: string, newText: string): Promise<void> => {
       const userIdx = messages.findIndex((m) => m.id === userId);
@@ -1648,8 +1546,6 @@ function ChatPage() {
     ],
   );
 
-  // --- End regenerate / retry / edit ------------------------------------
-
   // --- Navigation rail ---------------------------------------------------
   const navAnchors = useMemo(
     () => buildNavAnchors(messages, messageToTurnMap, visibleTurnIds),
@@ -1673,6 +1569,23 @@ function ChatPage() {
 
   const navRailVisible = navAnchors.length > 1 && !selectionMode;
 
+  // Per-anchor match counts, resolved from the per-turn map through the
+  // anchor -> message -> turn chain.
+  const matchCountByAnchor = useMemo<Map<string, number>>(() => {
+    const map = new Map<string, number>();
+    for (const anchor of navAnchors) {
+      const messageId = anchorMessageIdMap.get(anchor.id);
+      const turnId = messageId
+        ? messageToTurnMap.get(messageId) ?? null
+        : null;
+      map.set(anchor.id, turnId ? (matchCountByTurn.get(turnId) ?? 0) : 0);
+    }
+    return map;
+  }, [navAnchors, anchorMessageIdMap, messageToTurnMap, matchCountByTurn]);
+
+  const shouldShowMatchBar =
+    searchQuery.trim().length > 0 && totalMatches > 0 && navRailVisible;
+
   // --- End navigation rail -----------------------------------------------
 
   const handleCompareModeChange = useCallback(
@@ -1682,7 +1595,6 @@ function ChatPage() {
     [],
   );
 
-  // Aggregate session stats for the SessionDashboard.
   const sessionStats = useMemo<SessionStats | null>(() => {
     const withMetrics = messages.filter(
       (m) => m.role === 'assistant' && !m.isStreaming && m.metrics,
@@ -1726,12 +1638,37 @@ function ChatPage() {
 
   return (
     <>
-      <ChatNavRail
-        anchors={navAnchors}
-        activeId={activeAnchorId}
-        onNavigate={handleNavigateAnchor}
-        visible={navRailVisible}
-      />
+      {navRailVisible ? (
+        <Box
+          sx={{
+            position: 'fixed',
+            right: 16,
+            top: '50%',
+            transform: 'translateY(-50%)',
+            display: { xs: 'none', lg: 'flex' },
+            gap: 1,
+            alignItems: 'flex-start',
+            maxHeight: '70vh',
+            overflowY: 'auto',
+            zIndex: (theme) => theme.zIndex.drawer - 1,
+            '&::-webkit-scrollbar': { width: 0 },
+            scrollbarWidth: 'none',
+          }}
+        >
+          {shouldShowMatchBar ? (
+            <SearchMatchBar
+              anchors={navAnchors}
+              matchCountByAnchor={matchCountByAnchor}
+            />
+          ) : null}
+          <ChatNavRail
+            anchors={navAnchors}
+            activeId={activeAnchorId}
+            onNavigate={handleNavigateAnchor}
+            visible={true}
+          />
+        </Box>
+      ) : null}
       <Box
         sx={{
           display: 'flex',
@@ -1747,8 +1684,8 @@ function ChatPage() {
           availableModels={usedModels}
           resultCount={filterResultCount}
           totalCount={conversationTurns.length}
-          tokenValues={tokenValues}
-          latencyValues={latencyValues}
+          tokenMarks={tokenMarks}
+          latencyMarks={latencyMarks}
         />
         <Box
           sx={{
@@ -1789,22 +1726,13 @@ function ChatPage() {
                   flexWrap: 'wrap',
                 }}
               >
-                <TextField
-                  size="small"
+                <SearchInput
                   value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="Search session"
-                  slotProps={{
-                    htmlInput: { 'aria-label': 'Search session' },
-                    input: {
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <SearchIcon fontSize="small" />
-                        </InputAdornment>
-                      ),
-                    },
-                  }}
-                  sx={{ minWidth: 220 }}
+                  onChange={setSearchQuery}
+                  currentIndex={currentMatchIndex}
+                  totalMatches={totalMatches}
+                  onPrev={handlePrevMatch}
+                  onNext={handleNextMatch}
                 />
 
                 <Tooltip title="Toggle filters">
@@ -1815,7 +1743,7 @@ function ChatPage() {
                         onClick={handleToggleFilters}
                         aria-label="Toggle filters"
                         aria-expanded={isFilterSidebarOpen}
-                        disabled={isStreaming}
+                        disabled={isStreaming || messages.length === 0}
                       >
                         <FilterListIcon fontSize="small" />
                       </IconButton>
@@ -2069,7 +1997,7 @@ function ChatPage() {
                   }}
                 >
                   <Typography variant="body1" color="text.secondary">
-                    No messages match your search or filters.
+                    No messages match your filters.
                   </Typography>
                 </Box>
               ) : (
@@ -2080,7 +2008,7 @@ function ChatPage() {
                       <SingleMessageRow
                         key={row.key}
                         side={row.sides[0]}
-                        isSearching={isSearching}
+                        query={searchQuery}
                         expandedIds={expandedIds}
                         onToggleCard={handleToggleCard}
                         onDelete={handleDeleteMessage}
@@ -2095,6 +2023,10 @@ function ChatPage() {
                         onRetryOrphanedUser={handleRetryOrphanedUser}
                         onEditMessage={handleEditMessage}
                         anyStreaming={isStreaming}
+                        forceExpanded={messageId === searchForceExpandedId}
+                        matchCount={
+                          matchCountByMessage.get(messageId) ?? 0
+                        }
                       />
                     );
                   }
@@ -2111,7 +2043,7 @@ function ChatPage() {
                       key={row.key}
                       left={left}
                       right={right}
-                      isSearching={isSearching}
+                      query={searchQuery}
                       expandedIds={expandedIds}
                       onToggleCard={handleToggleCard}
                       onDelete={handleDeleteMessage}
@@ -2130,6 +2062,18 @@ function ChatPage() {
                       onRetryOrphanedUser={handleRetryOrphanedUser}
                       onEditMessage={handleEditMessage}
                       anyStreaming={isStreaming}
+                      leftForceExpanded={
+                        left.message.id === searchForceExpandedId
+                      }
+                      rightForceExpanded={
+                        right.message.id === searchForceExpandedId
+                      }
+                      leftMatchCount={
+                        matchCountByMessage.get(left.message.id) ?? 0
+                      }
+                      rightMatchCount={
+                        matchCountByMessage.get(right.message.id) ?? 0
+                      }
                     />
                   );
                 })

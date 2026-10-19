@@ -4,7 +4,8 @@
 // Renders, top to bottom:
 //   - a label
 //   - a pair of numeric text fields (Min / Max) for precise entry
-//   - a histogram (distribution of the underlying data values)
+//   - a histogram (distribution of the underlying data values) split
+//     into active and inactive segments per bin
 //   - a MUI range Slider with two draggable thumbs
 //
 // The component is purely presentational: it owns only the transient
@@ -12,6 +13,21 @@
 // and defers the committed value to the parent through the
 // onRangeChange callback. It never touches messages, storage or the
 // API.
+//
+// Active / inactive marks:
+//   - The histogram is built from a list of RangeMark entries supplied
+//     by the parent (one entry per conversation turn that carries the
+//     relevant metric).
+//   - A mark is "active" when the owning turn is currently visible in
+//     the chat (i.e. passes every active filter, including the current
+//     range itself). Active marks are rendered in the accent color;
+//     inactive marks are rendered in gray.
+//   - Each histogram bin renders the active and inactive counts as a
+//     stacked bar: the inactive portion sits at the bottom (gray), the
+//     active portion on top (accent color). Dragging the slider min or
+//     max immediately flips marks outside the new range to inactive
+//     because the parent recomputes visibility on every onChange tick
+//     (live-drag policy below).
 //
 // Atomic value contract (the fix for the "min does not apply / does
 // not reset" bug):
@@ -41,8 +57,9 @@
 //     onChange tick, not only on onChangeCommitted. The local state
 //     keeps the Slider thumb pinned to the pointer for a smooth drag;
 //     the parent state makes the numeric fields (which read the
-//     parent value), the active-filter badge, and the visible feed
-//     update while the user is still dragging.
+//     parent value), the active-filter badge, the visible feed and the
+//     active / inactive histogram split update while the user is still
+//     dragging.
 //   - onChangeCommitted still re-emits the final value as a safety
 //     net: some browsers / input devices do not deliver a matching
 //     final onChange for the last drag step, and the commit
@@ -55,9 +72,9 @@
 //     parent value off null would leave the local thumb stuck after
 //     Reset.
 //
-// The component is intentionally generic: label, bounds, histogram
-// values and the value formatter are all props. Both the "total
-// tokens per turn" and the "max latency per turn" controls use it.
+// The component is intentionally generic: label, bounds, marks and the
+// value formatter are all props. Both the "total tokens per turn" and
+// the "max latency per turn" controls use it.
 //
 // MUI v9 notes:
 //   - System layout props go through sx.
@@ -68,6 +85,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, SyntheticEvent } from 'react';
 import { Box, Slider, TextField, Typography } from '@mui/material';
+
+// A single request mark on the histogram. One entry per conversation
+// turn that carries the relevant numeric metric. The 'active' flag is
+// supplied by the parent and reflects whether the owning turn is
+// currently visible in the chat (i.e. passes every active filter,
+// including the current range filter). Active marks are rendered in
+// the accent color; inactive marks are rendered in gray.
+export interface RangeMark {
+  value: number;
+  active: boolean;
+}
 
 interface RangeFilterControlProps {
   label: string;
@@ -84,8 +112,10 @@ interface RangeFilterControlProps {
   // edge is either a number (active filter) or null (no filter at
   // that edge, i.e. the value sits at the corresponding bound).
   onRangeChange: (min: number | null, max: number | null) => void;
-  // Raw data values used to draw the histogram. One entry per turn.
-  histogramValues: number[];
+  // One entry per conversation turn that carries the relevant metric.
+  // Drives both the histogram distribution and the active / inactive
+  // split inside each bin.
+  marks: RangeMark[];
   // Optional formatter for the slider's value label. Defaults to a
   // rounded integer string.
   formatValue?: (value: number) => string;
@@ -98,6 +128,14 @@ const HISTOGRAM_BINS = 20;
 // Minimum bar height, in percent, for a bucket with at least one
 // value. Keeps sparse data visible instead of collapsing to nothing.
 const MIN_VISIBLE_BAR_PCT = 6;
+
+// Per-bin counts split into active and inactive segments. The total
+// (active + inactive) drives the bar height; the split drives the
+// two-color stacked rendering.
+interface HistogramBin {
+  active: number;
+  inactive: number;
+}
 
 // Converts a raw slider / field value on a given edge into the filter
 // value expected by the parent. A value at (or beyond) the matching
@@ -122,7 +160,7 @@ function RangeFilterControl({
   minValue,
   maxValue,
   onRangeChange,
-  histogramValues,
+  marks,
   formatValue,
 }: RangeFilterControlProps) {
   // Local slider position during drag. Initialized from the parent
@@ -142,36 +180,49 @@ function RangeFilterControl({
     setLocalMax(maxValue ?? boundMax);
   }, [maxValue, boundMax]);
 
-  // Bucket the histogram values into HISTOGRAM_BINS equally sized
-  // bins spanning [boundMin, boundMax]. Values outside the range are
-  // clamped to the extreme bins.
-  const histogram = useMemo(() => {
-    const bins = new Array<number>(HISTOGRAM_BINS).fill(0);
-    if (boundMax <= boundMin || histogramValues.length === 0) {
+  // Bucket the marks into HISTOGRAM_BINS equally sized bins spanning
+  // [boundMin, boundMax]. Values outside the range are clamped to the
+  // extreme bins. Each bin accumulates its active and inactive counts
+  // separately so the renderer can draw a stacked bar.
+  const histogram = useMemo<HistogramBin[]>(() => {
+    const bins: HistogramBin[] = Array.from(
+      { length: HISTOGRAM_BINS },
+      () => ({ active: 0, inactive: 0 }),
+    );
+    if (boundMax <= boundMin || marks.length === 0) {
       return bins;
     }
     const width = (boundMax - boundMin) / HISTOGRAM_BINS;
-    for (const v of histogramValues) {
-      const clamped = Math.min(boundMax, Math.max(boundMin, v));
+    for (const mark of marks) {
+      const clamped = Math.min(boundMax, Math.max(boundMin, mark.value));
       const idx = Math.min(
         HISTOGRAM_BINS - 1,
         Math.floor((clamped - boundMin) / width),
       );
-      bins[idx] += 1;
+      if (mark.active) {
+        bins[idx].active += 1;
+      } else {
+        bins[idx].inactive += 1;
+      }
     }
     return bins;
-  }, [histogramValues, boundMin, boundMax]);
+  }, [marks, boundMin, boundMax]);
 
   const maxCount = useMemo(
-    () => Math.max(1, ...histogram),
+    () =>
+      Math.max(
+        1,
+        ...histogram.map((bin) => bin.active + bin.inactive),
+      ),
     [histogram],
   );
 
   // Fires on every drag tick. Updates local state for the smooth
   // visual drag, and ALSO propagates BOTH edges to the parent in a
-  // single atomic call so the numeric fields, the badge and the feed
-  // update live, and so the min edge can never be clobbered by the
-  // max edge (see the Atomic value contract note at the top).
+  // single atomic call so the numeric fields, the badge, the visible
+  // feed and the active / inactive histogram split update live, and
+  // so the min edge can never be clobbered by the max edge (see the
+  // Atomic value contract note at the top).
   const handleSliderChange = (
     _event: Event,
     value: number | number[],
@@ -279,9 +330,13 @@ function RangeFilterControl({
       </Box>
 
       <Box sx={{ position: 'relative', pt: 0.5 }}>
-        {/* Histogram: rendered absolutely above the slider track,
-            with horizontal padding matching the slider thumb radius
-            so the bars sit roughly under the draggable range. */}
+        {/* Histogram: each bin is a stacked bar. The inactive portion
+            (gray) sits at the bottom, the active portion (accent
+            color) sits on top. The bar height reflects the total
+            count in the bin; the split reflects the active /
+            inactive ratio. Horizontal padding matches the slider
+            thumb radius so the bars sit roughly under the draggable
+            range. */}
         <Box
           sx={{
             position: 'absolute',
@@ -296,25 +351,44 @@ function RangeFilterControl({
             pointerEvents: 'none',
           }}
         >
-          {histogram.map((count, i) => (
-            <Box
-              key={i}
-              sx={{
-                flex: 1,
-                height:
-                  count > 0
-                    ? `${Math.max(
-                        MIN_VISIBLE_BAR_PCT,
-                        (count / maxCount) * 100,
-                      )}%`
-                    : 0,
-                bgcolor: 'warning.main',
-                opacity: 0.35,
-                borderTopLeftRadius: 1,
-                borderTopRightRadius: 1,
-              }}
-            />
-          ))}
+          {histogram.map((bin, i) => {
+            const total = bin.active + bin.inactive;
+            if (total === 0) {
+              return <Box key={i} sx={{ flex: 1 }} />;
+            }
+            const heightPct = Math.max(
+              MIN_VISIBLE_BAR_PCT,
+              (total / maxCount) * 100,
+            );
+            return (
+              <Box
+                key={i}
+                sx={{
+                  flex: 1,
+                  height: `${heightPct}%`,
+                  display: 'flex',
+                  flexDirection: 'column-reverse',
+                  borderRadius: 0.5,
+                  overflow: 'hidden',
+                }}
+              >
+                <Box
+                  sx={{
+                    flex: bin.inactive,
+                    bgcolor: 'text.disabled',
+                    opacity: 0.4,
+                  }}
+                />
+                <Box
+                  sx={{
+                    flex: bin.active,
+                    bgcolor: 'warning.main',
+                    opacity: 0.7,
+                  }}
+                />
+              </Box>
+            );
+          })}
         </Box>
 
         {/* Slider on top of the histogram. `position: relative` and a

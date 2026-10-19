@@ -1,16 +1,25 @@
 // Renders a single chat message with a distinct visual style for user / assistant.
 // Assistant messages are rendered as formatted Markdown; user messages stay plain text.
+//
+// Search integration:
+//   - Accepts an optional `query`. When set, both branches highlight
+//     matches: the assistant branch forwards it to MarkdownContent
+//     (rehype-based highlight); the user branch uses HighlightedText
+//     (manual inline wrap, preserves the pre-wrap layout).
 import { memo } from 'react';
 import { Box, Paper } from '@mui/material';
+import HighlightedText from './HighlightedText';
 import MarkdownContent from './MarkdownContent';
 import type { UIMessage } from '../../types/chat';
 
 interface ChatMessageProps {
   message: UIMessage;
+  query?: string;
 }
 
-function ChatMessageComponent({ message }: ChatMessageProps) {
+function ChatMessageComponent({ message, query }: ChatMessageProps) {
   const isUser = message.role === 'user';
+  const hasQuery = Boolean(query && query.trim());
 
   return (
     <Box
@@ -36,10 +45,22 @@ function ChatMessageComponent({ message }: ChatMessageProps) {
             component="div"
             sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
           >
-            {message.content}
+            {hasQuery ? (
+              <HighlightedText
+                text={message.content}
+                query={query ?? ''}
+                messageId={message.id}
+              />
+            ) : (
+              message.content
+            )}
           </Box>
         ) : (
-          <MarkdownContent content={message.content} />
+          <MarkdownContent
+            content={message.content}
+            query={query}
+            messageId={message.id}
+          />
         )}
 
         {message.isStreaming && (

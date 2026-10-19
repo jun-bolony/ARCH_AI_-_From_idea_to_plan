@@ -1,15 +1,39 @@
 // Renders assistant messages as formatted Markdown (headings, lists,
 // code blocks, tables, blockquotes, links). Styled to match the dark MUI theme.
-import { memo } from 'react';
+//
+// Search integration:
+//   - Accepts an optional `query` and `messageId`. When a query is
+//     present, a rehype plugin wraps every text-node match in a
+//     <mark data-search-match="true" data-message-id="..."> element.
+//   - Code and pre subtrees are excluded from highlighting, mirroring
+//     the browser's built-in Ctrl+F.
+//   - The plugin only runs when a query is active, so the default
+//     render path is unchanged.
+import { memo, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { PluggableList } from 'unified';
 import { Box } from '@mui/material';
+import { rehypeSearchHighlight } from '../../utils/rehypeSearchHighlight';
 
 interface MarkdownContentProps {
   content: string;
+  query?: string;
+  messageId?: string;
 }
 
-function MarkdownContentComponent({ content }: MarkdownContentProps) {
+function MarkdownContentComponent({
+  content,
+  query,
+  messageId,
+}: MarkdownContentProps) {
+  const rehypePlugins: PluggableList = useMemo(() => {
+    if (query && query.trim() && messageId) {
+      return [[rehypeSearchHighlight, { query, messageId }]];
+    }
+    return [];
+  }, [query, messageId]);
+
   return (
     <Box
       sx={{
@@ -130,7 +154,12 @@ function MarkdownContentComponent({ content }: MarkdownContentProps) {
         '& em': { fontStyle: 'italic' },
       }}
     >
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={rehypePlugins}
+      >
+        {content}
+      </ReactMarkdown>
     </Box>
   );
 }

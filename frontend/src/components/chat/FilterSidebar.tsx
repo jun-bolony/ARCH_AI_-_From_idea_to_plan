@@ -42,6 +42,16 @@
 //     and precise Min / Max text fields
 //   - Footer with a "X / Y turns" counter and a Reset button
 //
+// Active / inactive slider marks:
+//   - The two range sliders now receive per-turn mark lists instead of
+//     flat value arrays. Each mark carries the turn's numeric value and
+//     an 'active' flag supplied by ChatPage (true when the owning turn
+//     is currently visible in the chat).
+//   - The slider histogram renders active marks in the accent color and
+//     inactive marks in gray, splitting each bin into stacked segments.
+//   - Dragging the min / max thumbs updates the range filter live, so
+//     marks outside the new range flip to inactive immediately.
+//
 // The two range sliders use RangeFilterControl, which is a purely
 // presentational component. The parent-side handlers below MUST
 // forward both edges of the range in a SINGLE onChange call:
@@ -50,10 +60,10 @@
 // FilterSidebar never issues two setState calls that could race each
 // other through a stale filters closure.
 //
-// Bounds for each slider are derived from the tokenValues /
-// latencyValues arrays supplied by ChatPage (one number per visible
-// conversation turn), with a floor of 1000 so an empty or tiny
-// session still yields a usable slider.
+// Bounds for each slider are derived from the mark values supplied by
+// ChatPage (one entry per visible conversation turn that carries the
+// relevant metric), with a floor of 1000 so an empty or tiny session
+// still yields a usable slider.
 
 import { useMemo } from 'react';
 import {
@@ -71,6 +81,7 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import RangeFilterControl from './RangeFilterControl';
+import type { RangeMark } from './RangeFilterControl';
 import type {
   ChatFilters,
   FeedbackFilter,
@@ -93,13 +104,12 @@ interface FilterSidebarProps {
   resultCount: number;
   // Total number of conversation turns in the session.
   totalCount: number;
-  // Per-turn total token values (only turns with metrics contribute).
-  // Drives both the bounds and the histogram of the tokens slider.
-  tokenValues: number[];
-  // Per-turn max latency values in milliseconds (only turns with
-  // metrics contribute). Drives both the bounds and the histogram of
-  // the latency slider.
-  latencyValues: number[];
+  // Per-turn mark lists for the two range sliders. Each entry carries
+  // the turn's numeric value and whether the owning turn is currently
+  // visible in the chat (active) or filtered out (inactive). Drives
+  // both the bounds and the histogram of the corresponding slider.
+  tokenMarks: RangeMark[];
+  latencyMarks: RangeMark[];
 }
 
 // Lower bound used when computing the slider upper bound. Guarantees
@@ -114,8 +124,8 @@ function FilterSidebar({
   availableModels,
   resultCount,
   totalCount,
-  tokenValues,
-  latencyValues,
+  tokenMarks,
+  latencyMarks,
 }: FilterSidebarProps) {
   const handleFeedbackChange = (value: FeedbackFilter): void => {
     onChange({ ...filters, feedback: value });
@@ -161,16 +171,24 @@ function FilterSidebar({
     onChange({ ...DEFAULT_FILTERS });
   };
 
-  // Slider upper bounds derived from real data with a hard floor, so
-  // an empty session still shows a usable slider instead of a
-  // degenerate zero-width one.
+  // Slider upper bounds derived from the real mark values with a hard
+  // floor, so an empty session still shows a usable slider instead of
+  // a degenerate zero-width one.
   const tokenBoundMax = useMemo(
-    () => Math.max(SLIDER_BOUND_FLOOR, ...tokenValues),
-    [tokenValues],
+    () =>
+      Math.max(
+        SLIDER_BOUND_FLOOR,
+        ...tokenMarks.map((mark) => mark.value),
+      ),
+    [tokenMarks],
   );
   const latencyBoundMax = useMemo(
-    () => Math.max(SLIDER_BOUND_FLOOR, ...latencyValues),
-    [latencyValues],
+    () =>
+      Math.max(
+        SLIDER_BOUND_FLOOR,
+        ...latencyMarks.map((mark) => mark.value),
+      ),
+    [latencyMarks],
   );
 
   return (
@@ -401,7 +419,7 @@ function FilterSidebar({
             minValue={filters.minTokens}
             maxValue={filters.maxTokens}
             onRangeChange={handleTokensRangeChange}
-            histogramValues={tokenValues}
+            marks={tokenMarks}
           />
 
           <Divider />
@@ -413,7 +431,7 @@ function FilterSidebar({
             minValue={filters.minLatency}
             maxValue={filters.maxLatency}
             onRangeChange={handleLatencyRangeChange}
-            histogramValues={latencyValues}
+            marks={latencyMarks}
           />
         </Box>
 
