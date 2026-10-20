@@ -40,6 +40,15 @@
 //
 // Copy buttons, navigation rail ids, and the rest of the row-level
 // behaviour are unchanged.
+//
+// Delete button placement (update):
+//   - For user messages, Delete stays in the hover-revealed action row
+//     next to Copy request / Retry / Edit.
+//   - For assistant messages, Delete now lives in the always-visible
+//     footer below the response, next to Copy as Markdown and the
+//     per-message Export trigger. This groups all assistant-level
+//     actions on one line and removes the need for a hover-only
+//     destructive control on assistant responses.
 
 import { memo, useMemo, useState } from 'react';
 import {
@@ -296,8 +305,17 @@ export const MessageSideContent = memo(function MessageSideContent({
   const showModelChip =
     message.role === 'assistant' && Boolean(message.modelId);
 
-  const showDeleteButton =
-    !message.isStreaming && !selectionMode && !isEditing;
+  // Delete button placement: user messages keep Delete in the hover
+  // action row; assistant messages render it in the always-visible
+  // footer alongside Copy as Markdown and the per-message Export
+  // trigger.
+  const showUserDeleteButton =
+    isUserMessage && !message.isStreaming && !selectionMode && !isEditing;
+
+  const showAssistantDeleteButton =
+    message.role === 'assistant' &&
+    !message.isStreaming &&
+    !selectionMode;
 
   const showEditButton =
     isUserMessage &&
@@ -323,7 +341,7 @@ export const MessageSideContent = memo(function MessageSideContent({
     !selectionMode;
 
   const showActionRow =
-    showDeleteButton ||
+    showUserDeleteButton ||
     showEditButton ||
     showRetryButton ||
     showCopyRequestButton;
@@ -398,6 +416,17 @@ export const MessageSideContent = memo(function MessageSideContent({
                 <DownloadOutlinedIcon fontSize="small" />
               </IconButton>
             </Tooltip>
+            {showAssistantDeleteButton ? (
+              <Tooltip title="Delete message">
+                <IconButton
+                  size="small"
+                  onClick={() => onDelete(message.id)}
+                  aria-label="Delete message"
+                >
+                  <DeleteOutlinedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            ) : null}
           </Box>
         ) : null}
         {showActionRow ? (
@@ -463,7 +492,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                 </span>
               </Tooltip>
             ) : null}
-            {showDeleteButton ? (
+            {showUserDeleteButton ? (
               <Tooltip title="Delete message">
                 <IconButton
                   size="small"

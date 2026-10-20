@@ -150,6 +150,14 @@
 //     because their dependency arrays reference visibleRows. Declaring
 //     them above its definition would hit the const declaration's
 //     temporal dead zone and throw a ReferenceError at render time.
+//
+// Scroll-to-bottom visibility guard:
+//   - The FAB must not appear when the feed cannot scroll (empty
+//     session, everything filtered out, or short content). We track
+//     feed overflow via a layout effect (message/filter changes) plus
+//     ResizeObserver (viewport changes), and combine it with the
+//     user's own scroll position when deciding whether the FAB is
+//     visible.
 import {
   useCallback,
   useEffect,
@@ -309,6 +317,13 @@ function ChatPage() {
   }));
   const [isFilterSidebarOpen, setIsFilterSidebarOpen] = useState(false);
   const [pendingImport, setPendingImport] = useState<ImportResult | null>(null);
+  // Tracks whether the feed currently has enough content to scroll.
+  // Used together with isScrolledUp to prevent the ScrollToBottomButton
+  // from appearing when the feed is empty, fully filtered out, or short
+  // enough that no scrollbar exists. Without this guard the button
+  // remains visible after deletions because the useScrolledUp hook has
+  // no way to observe content shrinking without a scroll event.
+  const [feedHasOverflow, setFeedHasOverflow] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   // --- Search session state ---------------------------------------------
@@ -1182,6 +1197,30 @@ function ChatPage() {
     return rows;
   }, [renderedRows, visibleMessageIds]);
 
+  // Track whether the feed currently has enough content to scroll. The
+  // useScrolledUp hook only observes scroll events, so it cannot detect
+  // content shrinking (deletions, filters) or the absence of a
+  // scrollbar. feedHasOverflow is the authoritative source for "can the
+  // user scroll at all". Deps on messages / visibleRows cover all
+  // content-driven changes; ResizeObserver covers viewport changes.
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    const checkOverflow = (): void => {
+      setFeedHasOverflow(
+        container.scrollHeight > container.clientHeight + 4,
+      );
+    };
+    checkOverflow();
+    const observer = new ResizeObserver(checkOverflow);
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+    };
+  }, [messages, visibleRows]);
+
   // --- Search session effects (part 2) ----------------------------------
   //
   // Effects 2, 3 and 4 are declared HERE, after visibleRows is computed,
@@ -1635,6 +1674,12 @@ function ChatPage() {
 
   const pendingImportCount = pendingImport?.messages.length ?? 0;
   const pendingImportIsMarkdown = pendingImport?.fidelity === 'markdown';
+
+  // The FAB must be hidden whenever the feed cannot scroll, regardless
+  // of any stale isScrolledUp state left behind by a deletion or by an
+  // initial render with an empty session.
+  const showScrollToBottom =
+    isScrolledUp && feedHasOverflow && messages.length > 0;
 
   return (
     <>
@@ -2202,7 +2247,7 @@ function ChatPage() {
       </Box>
 
       <ScrollToBottomButton
-        visible={isScrolledUp}
+        visible={showScrollToBottom}
         onClick={handleScrollToBottom}
       />
     </>

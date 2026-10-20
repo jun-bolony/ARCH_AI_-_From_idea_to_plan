@@ -11,7 +11,7 @@
 //                      download icon. Used as the transformed Send
 //                      button inside selection mode.
 //
-// Six export options are offered. Each option produces a working
+// Four export options are offered. Each option produces a working
 // artifact either from the messages array passed in (which ChatPage
 // filters down to the current selection when the caller is in selection
 // mode) or from the last parsed plan inside that array:
@@ -19,9 +19,11 @@
 //   - Session as Markdown  : transcript, plans rendered as Markdown
 //   - Session as JSON      : raw UIMessage[] (round-trippable)
 //   - Last plan as README.md
-//   - Last plan as schema.sql
-//   - Last plan as openapi.yaml
 //   - Last plan as Mermaid diagram (architecture.mmd)
+//
+// The schema.sql and openapi.yaml export entries were removed because
+// the heuristic mapping from generic sections[] to those formats did
+// not produce sufficiently useful artifacts.
 //
 // Import (only in variant="icon"):
 //   Two import entries are appended below a Divider:
@@ -66,21 +68,17 @@ import {
   Tooltip,
 } from '@mui/material';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
-import ApiOutlinedIcon from '@mui/icons-material/ApiOutlined';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import DataObjectOutlinedIcon from '@mui/icons-material/DataObjectOutlined';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined';
-import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
 import { saveTextFile } from '../../utils/fileExport';
 import { openTextFile } from '../../utils/fileImport';
 import {
   findLastPlan,
   planToMermaid,
-  planToOpenApi,
   planToReadme,
-  planToSql,
   sessionToJson,
   sessionToMarkdown,
 } from '../../utils/exportFormats';
@@ -186,20 +184,6 @@ export default function ExportMenu({
       return;
     }
     triggerExport('README.md', planToReadme(lastPlan), 'text/markdown');
-  };
-
-  const exportSql = (): void => {
-    if (!lastPlan) {
-      return;
-    }
-    triggerExport('schema.sql', planToSql(lastPlan), 'application/sql');
-  };
-
-  const exportOpenApi = (): void => {
-    if (!lastPlan) {
-      return;
-    }
-    triggerExport('openapi.yaml', planToOpenApi(lastPlan), 'application/yaml');
   };
 
   const exportMermaid = (): void => {
@@ -317,18 +301,6 @@ export default function ExportMenu({
             <ArticleOutlinedIcon fontSize="small" />
           </ListItemIcon>
           <ListItemText>Last plan as README.md</ListItemText>
-        </MenuItem>
-        <MenuItem onClick={exportSql} disabled={!hasPlan}>
-          <ListItemIcon>
-            <StorageOutlinedIcon fontSize="small" />
-          </ListItemIcon>
-          <ListItemText>Last plan as schema.sql</ListItemText>
-        </MenuItem>
-        <MenuItem onClick={exportOpenApi} disabled={!hasPlan}>
-          <ListItemIcon>
-            <ApiOutlinedIcon fontSize="small" />
-          </ListItemIcon>
-          <ListItemText>Last plan as openapi.yaml</ListItemText>
         </MenuItem>
         <MenuItem onClick={exportMermaid} disabled={!hasPlan}>
           <ListItemIcon>
