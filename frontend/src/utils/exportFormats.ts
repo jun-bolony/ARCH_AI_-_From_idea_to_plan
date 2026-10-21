@@ -12,6 +12,14 @@
 // schema:
 //   - Mermaid graph : built from the stack areas and the section titles.
 //
+// AI-generated plan title (post-Stage 15): "plan.title" is now used as
+// the top-level heading of every plan export. In planToMarkdown it
+// becomes the H<level> heading, and every section (Summary, Tech Stack,
+// dynamic sections, Risks) is shifted one level down (H<level+1>) so
+// the document hierarchy stays correct. planToReadme reuses level 1 so
+// the title is a proper H1 without an additional hard-coded "# Project
+// Plan" header. planToMermaid uses the title as the root node label.
+//
 // The schema.sql and openapi.yaml exporters were removed: the heuristic
 // mapping from generic "sections[]" to SQL tables / OpenAPI paths
 // produced artifacts of insufficient quality to be useful, so those
@@ -35,22 +43,36 @@ function escapeMermaidLabel(text: string): string {
 
 // Renders a parsed plan as Markdown. The heading level is configurable:
 // the session export uses level 3 (nested under the assistant heading),
-// the README export uses level 2 (directly under "# Project Plan").
+// the README export uses level 1 (the plan title becomes H1).
+//
+// Structure (with level=1):
+//   # <plan.title>
+//   ## Summary
+//   ## Tech Stack
+//   ### <area>
+//   ## <section.title>
+//   ## Risks
 export function planToMarkdown(plan: ProjectPlan, level: number = 2): string {
   const h = '#'.repeat(Math.max(1, Math.min(6, level)));
   const sub = '#'.repeat(Math.max(1, Math.min(6, level + 1)));
+  const subsub = '#'.repeat(Math.max(1, Math.min(6, level + 2)));
   const lines: string[] = [];
 
+  // AI-generated plan title as the top-level heading of the exported
+  // document. The parser guarantees a non-empty value, so no fallback
+  // is needed here.
+  lines.push(`${h} ${plan.title}`, '');
+
   if (plan.summary.length > 0) {
-    lines.push(`${h} Summary`, '');
+    lines.push(`${sub} Summary`, '');
     plan.summary.forEach((bullet) => lines.push(`- ${bullet}`));
     lines.push('');
   }
 
   if (plan.stack.length > 0) {
-    lines.push(`${h} Tech Stack`, '');
+    lines.push(`${sub} Tech Stack`, '');
     plan.stack.forEach((area) => {
-      lines.push(`${sub} ${area.area}`, '');
+      lines.push(`${subsub} ${area.area}`, '');
       area.options.forEach((option) => {
         lines.push(
           option.note
@@ -63,7 +85,7 @@ export function planToMarkdown(plan: ProjectPlan, level: number = 2): string {
   }
 
   plan.sections.forEach((section) => {
-    lines.push(`${h} ${section.title}`, '');
+    lines.push(`${sub} ${section.title}`, '');
     if (section.type === 'table') {
       lines.push(`| ${section.columns.join(' | ')} |`);
       lines.push(`| ${section.columns.map(() => '---').join(' | ')} |`);
@@ -83,7 +105,7 @@ export function planToMarkdown(plan: ProjectPlan, level: number = 2): string {
   });
 
   if (plan.risks.length > 0) {
-    lines.push(`${h} Risks`, '');
+    lines.push(`${sub} Risks`, '');
     plan.risks.forEach((risk) => {
       const severity = risk.severity ? ` [${risk.severity}]` : '';
       const description = risk.description ? ` - ${risk.description}` : '';
@@ -95,18 +117,22 @@ export function planToMarkdown(plan: ProjectPlan, level: number = 2): string {
   return lines.join('\n').trimEnd() + '\n';
 }
 
-// Renders the plan as a README.md-style document.
+// Renders the plan as a README.md-style document. The AI-generated
+// plan.title becomes the H1 heading; there is no additional hard-coded
+// "# Project Plan" wrapper, so the file reads as a self-contained
+// document named after the project.
 export function planToReadme(plan: ProjectPlan): string {
-  return `# Project Plan\n\n${planToMarkdown(plan, 2)}`;
+  return planToMarkdown(plan, 1);
 }
 
-// Renders the plan as a Mermaid "graph TD" diagram. The root node links
-// to every stack area; each area links to its options. Sections are
-// linked from a shared "Sections" node.
+// Renders the plan as a Mermaid "graph TD" diagram. The root node is
+// labelled with the AI-generated plan title and links to every stack
+// area; each area links to its options. Sections are linked from a
+// shared "Sections" node.
 export function planToMermaid(plan: ProjectPlan): string {
   const lines: string[] = [
     'graph TD',
-    '  root["Project Architecture"]',
+    `  root["${escapeMermaidLabel(plan.title)}"]`,
   ];
 
   plan.stack.forEach((area, areaIndex) => {

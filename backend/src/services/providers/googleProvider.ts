@@ -154,6 +154,14 @@ const RESPONSE_SCHEMA = {
         'Discriminator: "plan" for a structured development plan, "answer" for a free-form Markdown reply.',
     },
     // ---- plan fields ----
+    // AI-generated, user-language plan title. Rendered as the header of
+    // the plan card in the feed, so it must be short, specific, and
+    // never a generic placeholder.
+    title: {
+      type: Type.STRING,
+      description:
+        'Short, specific plan title in 2-6 words, written in the same language as the user most recent message. Shown as the card header. Never use generic phrases like "Development Plan", "Project Plan", or "Software Project". Must be an empty string when kind is "answer".',
+    },
     summary: {
       type: Type.ARRAY,
       description:
@@ -249,7 +257,7 @@ const RESPONSE_SCHEMA = {
   // the whole structure before terminating. Non-applicable fields are
   // filled with the documented placeholder values (empty array or empty
   // string). The frontend dispatches by "kind" and ignores them.
-  required: ['kind', 'summary', 'stack', 'sections', 'risks', 'text'],
+  required: ['kind', 'title', 'summary', 'stack', 'sections', 'risks', 'text'],
 } as const;
 
 export async function* streamChatCompletion(

@@ -25,6 +25,21 @@
 // inner option must highlight the option only, not the entire area.
 // This keeps "hover highlights the specific item" true for every
 // level of nesting.
+//
+// AI-generated plan title (post-Stage 15): the card header now renders
+// the plan's own `plan.title` (AI-generated, in the user's language)
+// followed by a compact "(diff view)" suffix. Previously the header
+// was the hard-coded string "Development Plan (diff view)". The
+// suffix is kept so the user can still recognize that the two cards
+// belong to a diff-enabled compare pair.
+//
+// Sticky header (when expanded): the header (CardActionArea) is wrapped
+// in a Box that becomes `position: sticky; top: 0` while the card is
+// expanded. The sticky constraint is bounded by the Card itself, so
+// the header never extends below the card's bottom edge. MUI `Card`
+// applies `overflow: hidden` by default, which would turn the Card
+// into a scroll container and break sticky; we override it to
+// `overflow: 'clip'` so sticky keeps tracking the outer feed.
 
 import {
   Box,
@@ -304,36 +319,53 @@ export default function DiffPlanCard({
   expanded,
   onToggle,
 }: DiffPlanCardProps): ReactNode {
-  // `plan` is part of the public contract for future use (e.g. if we
-  // later want to render raw fields that are not part of highlights).
-  // It is intentionally referenced here to keep the prop meaningful
-  // without changing behavior.
-  const planTitle = plan.summary.length > 0 ? plan.summary[0] : '';
-  void planTitle;
-
   return (
-    <Card variant="outlined">
-      <CardActionArea onClick={onToggle}>
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            px: 2,
-            py: 1,
-          }}
-        >
-          <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-            Development Plan (diff view)
-          </Typography>
-          <ExpandMoreIcon
+    <Card
+      variant="outlined"
+      sx={{
+        bgcolor: 'background.paper',
+        // Override MUI's default `overflow: hidden` (which would turn
+        // this Card into a scroll container and break sticky). See the
+        // header comment for details.
+        overflow: 'clip',
+      }}
+    >
+      {/*
+        Sticky header. While the card is expanded, this bar sticks to
+        the top of the feed's scrollport. The sticky constraint is
+        bounded by the Card, so the header never extends below the
+        card's bottom edge.
+      */}
+      <Box
+        sx={{
+          position: expanded ? 'sticky' : 'static',
+          top: 0,
+          zIndex: 1,
+          bgcolor: 'background.paper',
+        }}
+      >
+        <CardActionArea onClick={onToggle}>
+          <Box
             sx={{
-              transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)',
-              transition: 'transform 0.2s',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              px: 2,
+              py: 1,
             }}
-          />
-        </Box>
-      </CardActionArea>
+          >
+            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+              {plan.title} (diff view)
+            </Typography>
+            <ExpandMoreIcon
+              sx={{
+                transform: expanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                transition: 'transform 0.2s',
+              }}
+            />
+          </Box>
+        </CardActionArea>
+      </Box>
       <Box
         sx={{
           display: 'grid',

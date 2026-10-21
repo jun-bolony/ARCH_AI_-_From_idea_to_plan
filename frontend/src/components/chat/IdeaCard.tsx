@@ -17,6 +17,36 @@
 //   - "list"  : items with title + optional description
 // All dynamic sections share a single universal icon.
 //
+// AI-generated plan title (post-Stage 15):
+//   - The card header now renders the AI-generated plan.title instead of
+//     the previously hard-coded "Development Plan" label. The title is
+//     produced by the model in the same language as the user's request,
+//     so the user can recognize each card at a glance.
+//   - The title is forwarded to HighlightedText so search matches inside
+//     the header are highlighted in place, consistent with the rest of
+//     the card content.
+//   - Legacy sessions that predate this field are handled by the parser's
+//     fallback ('Development Plan'), so the header never becomes empty.
+//
+// Sticky header (when expanded):
+//   - The header (CardActionArea + Divider) is wrapped in a Box that
+//     becomes `position: sticky; top: 0` while the card is expanded.
+//     This makes the header stick to the top of the feed (Paper) while
+//     the card body scrolls beneath it, so the user always sees the
+//     card's title while reading its content.
+//   - The sticky constraint is automatically bounded by the Card (the
+//     containing block of the sticky Box), so the header can never
+//     extend below the card's bottom edge. Once the card body scrolls
+//     fully past the feed's top, the header moves out with the card.
+//   - MUI `Card` applies `overflow: hidden` by default (for border-
+//     radius clipping), which turns the Card into a scroll container
+//     for `position: sticky` and breaks the behavior. We override it
+//     to `overflow: 'clip'`: same visual clipping of the rounded
+//     corners, but does not create a scroll container, so sticky keeps
+//     tracking the outer feed's scrollport.
+//   - When the card is collapsed, `position` reverts to `static` and
+//     the header behaves like a normal in-flow element.
+//
 // Scroll behaviour:
 //   - The card no longer has its own internal scrollbar. The message feed
 //     is the single scroll container for the entire session.
@@ -273,56 +303,88 @@ function IdeaCardComponent({
       sx={{
         bgcolor: 'background.paper',
         borderRadius: 2,
+        // MUI Card applies `overflow: hidden` by default to clip the
+        // border radius. That rule turns the Card into a scroll
+        // container, which prevents `position: sticky` on any
+        // descendant from tracking the outer feed (Paper) scroll.
+        // `overflow: clip` clips the same rounded corners but does NOT
+        // establish a scroll container, so the sticky header below
+        // keeps working.
+        overflow: 'clip',
       }}
     >
-      {/* Clickable header toggles the expanded state. */}
-      <CardActionArea
-        onClick={onToggle}
-        aria-expanded={isExpanded}
-        aria-label={isExpanded ? 'Collapse plan details' : 'Expand plan details'}
+      {/*
+        Sticky header. While the card is expanded, the header (title
+        row + divider) sticks to the top of the feed's scrollport and
+        stays visible over the scrolling card body. The sticky
+        constraint is automatically bounded by this Card (the
+        containing block of the sticky element), so the header never
+        extends below the card's bottom edge and scrolls away with it
+        once the body has fully scrolled past.
+      */}
+      <Box
+        sx={{
+          position: isExpanded ? 'sticky' : 'static',
+          top: 0,
+          zIndex: 1,
+          bgcolor: 'background.paper',
+        }}
       >
-        <Stack
-          direction="row"
-          spacing={1}
-          sx={{
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            px: 2,
-            py: 1.25,
-          }}
+        {/* Clickable header toggles the expanded state. */}
+        <CardActionArea
+          onClick={onToggle}
+          aria-expanded={isExpanded}
+          aria-label={
+            isExpanded ? 'Collapse plan details' : 'Expand plan details'
+          }
         >
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-            <ArticleOutlinedIcon fontSize="small" color="primary" />
-            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-              Development Plan
-            </Typography>
-            {matchCount > 0 && !isExpanded ? (
-              <Chip
-                size="small"
-                label={`${matchCount} match${matchCount === 1 ? '' : 'es'}`}
+          <Stack
+            direction="row"
+            spacing={1}
+            sx={{
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              px: 2,
+              py: 1.25,
+            }}
+          >
+            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+              <ArticleOutlinedIcon fontSize="small" color="primary" />
+              <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                <HighlightedText
+                  text={plan.title}
+                  query={query}
+                  messageId={messageId}
+                />
+              </Typography>
+              {matchCount > 0 && !isExpanded ? (
+                <Chip
+                  size="small"
+                  label={`${matchCount} match${matchCount === 1 ? '' : 'es'}`}
+                  sx={{
+                    height: 20,
+                    fontSize: 11,
+                    bgcolor: 'rgba(255, 213, 79, 0.35)',
+                    color: 'inherit',
+                  }}
+                />
+              ) : null}
+            </Stack>
+            <Tooltip title={isExpanded ? 'Collapse' : 'Expand'}>
+              <ExpandMoreIcon
+                fontSize="small"
                 sx={{
-                  height: 20,
-                  fontSize: 11,
-                  bgcolor: 'rgba(255, 213, 79, 0.35)',
-                  color: 'inherit',
+                  color: 'text.secondary',
+                  transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                  transition: 'transform 200ms ease',
                 }}
               />
-            ) : null}
+            </Tooltip>
           </Stack>
-          <Tooltip title={isExpanded ? 'Collapse' : 'Expand'}>
-            <ExpandMoreIcon
-              fontSize="small"
-              sx={{
-                color: 'text.secondary',
-                transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
-                transition: 'transform 200ms ease',
-              }}
-            />
-          </Tooltip>
-        </Stack>
-      </CardActionArea>
+        </CardActionArea>
 
-      <Divider />
+        <Divider />
+      </Box>
 
       <CardContent>
         <Stack spacing={2}>

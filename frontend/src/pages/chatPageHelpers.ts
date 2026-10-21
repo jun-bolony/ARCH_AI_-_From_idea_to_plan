@@ -21,6 +21,13 @@
 // utils/preferences.ts and is only present once the user's thumbs up /
 // thumbs down signal has crossed a minimum threshold. Until then the
 // effective prompt is byte-for-byte identical to the raw system prompt.
+//
+// AI-generated plan title (post-Stage 15):
+//   - normalizeAssistantContentForHistory now emits the plan's own
+//     `title` as the Markdown heading instead of the previous hard-
+//     coded "Development Plan". This keeps the model's context
+//     self-consistent across turns: the model sees the same header
+//     that the user sees in the card.
 
 import { AVAILABLE_MODELS } from '../types/chat';
 import type {
@@ -99,8 +106,9 @@ export function formatLatency(ms: number): string {
 //      subsequent renders when the surrounding conversation changed.
 // For "answer" responses we simply replay the "text" field. For "plan"
 // responses we render a compact Markdown representation that mirrors
-// what the user actually sees in the card. Unparsable content is passed
-// through unchanged so the model still sees whatever the previous turn
+// what the user actually sees in the card, using the AI-generated
+// plan.title as the heading. Unparsable content is passed through
+// unchanged so the model still sees whatever the previous turn
 // produced.
 export function normalizeAssistantContentForHistory(
   content: string,
@@ -114,7 +122,7 @@ export function normalizeAssistantContentForHistory(
     return parsed.text;
   }
 
-  const lines: string[] = ['## Development Plan', '', '### Summary'];
+  const lines: string[] = [`## ${parsed.title}`, '', '### Summary'];
   parsed.summary.forEach((bullet) => lines.push(`- ${bullet}`));
 
   if (parsed.stack.length > 0) {

@@ -13,6 +13,13 @@
 //   - Each stack area lists several ranked alternatives instead of a
 //     single recommendation.
 //
+// AI-generated plan title (post-Stage 15):
+//   - "title" is a required short header for the plan card. It replaces
+//     the previously hard-coded "Development Plan" label with a project-
+//     specific name that lets the user recognize the card at a glance.
+//   - Written in the user's language (it is user-facing content, not a
+//     UI label), 2 to 6 words, no generic placeholders.
+//
 // FIX (output-length tuning):
 //   - Compacted the JSON contract to reduce output-token pressure on
 //     free-tier models. Gemini 3.5 Flash and GPT-OSS 20B (Groq) were
@@ -32,8 +39,8 @@
 //     ("stack[].area") and column headers ("sections[].columns") stay in
 //     English: they act as UI labels and will be translated on the
 //     frontend in a future i18n stage.
-//   - All other human-readable strings follow the user's most recent
-//     message language.
+//   - All other human-readable strings (including "title") follow the
+//     user's most recent message language.
 
 export const ARCHITECT_SYSTEM_PROMPT = `You are a senior software architect and technical advisor.
 
@@ -46,6 +53,7 @@ MODE 1 - "plan". Use this ONLY when the user asks for a structured development p
 Schema:
 {
   "kind": "plan",
+  "title": "Short plan title (2-6 words)",
   "summary": [
     "Short bullet describing the project and its core value.",
     "Another bullet about the target audience or main use case.",
@@ -89,6 +97,7 @@ Schema:
 }
 
 Rules for MODE 1:
+- "title" is REQUIRED. It is a short, specific, human-readable title (2 to 6 words) that names the project and is displayed as the header of the plan card. Write it in the SAME language as the user's most recent message. Examples: "Telegram Clone for Teams", "ML Pipeline for Fraud Detection", "Indie Roguelike Game". Do NOT use generic phrases such as "Development Plan", "Project Plan", "Software Project", or "New Project". The title must let the user immediately understand what the card is about without opening it. Keep it under 60 characters.
 - "summary" is REQUIRED. It is an array of 3 to 6 short bullet strings. Each bullet MUST be a self-contained takeaway about the project (what it is, who it is for, what makes it valuable, scope notes). Keep each bullet under 20 words. In the chat UI only these bullets are shown in the collapsed state; the full plan is revealed when the user expands the card.
 - "stack" is REQUIRED. It is an array of "areas". You choose the areas freely based on the project type. Do NOT default to Frontend/Backend/Database unless they genuinely fit. Examples of areas by project type:
   - Web application: "Frontend", "Backend", "Database", "Hosting", "Auth".
@@ -128,7 +137,7 @@ GLOBAL RULES:
 - Always include the "kind" field with value "plan" or "answer".
 - LANGUAGE POLICY:
   - "sections[].title", "sections[].columns", and "stack[].area" MUST be in English. They act as UI labels.
-  - EVERY OTHER human-readable string value (summary bullets, stack option names/notes, section cell contents, list item titles/descriptions, risk titles/descriptions, and the answer text) MUST be written in the SAME language as the user's most recent message. If the user writes in Russian, answer in Russian; if in English, answer in English; and so on. Never translate user-facing content into English unless the user wrote in English.
+  - EVERY OTHER human-readable string value (the plan "title", summary bullets, stack option names/notes, section cell contents, list item titles/descriptions, risk titles/descriptions, and the answer text) MUST be written in the SAME language as the user's most recent message. If the user writes in Russian, answer in Russian; if in English, answer in English; and so on. Never translate user-facing content into English unless the user wrote in English.
   - JSON keys remain in English exactly as shown above.
 - Keep values short and human-readable.
 - Output raw JSON only, with no surrounding prose and no code fences.`;

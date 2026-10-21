@@ -8,7 +8,9 @@
 //     or an array of { area, recommendation }) and legacy top-level
 //     "entities"/"endpoints" arrays,
 //   - return "summary" as a single paragraph string instead of an array
-//     of bullets (legacy Stage 4 shape).
+//     of bullets (legacy Stage 4 shape),
+//   - omit the AI-generated "title" (legacy sessions produced before
+//     the field was introduced).
 //
 // This module:
 //   1. Extracts the first plausible JSON object from the raw text.
@@ -18,7 +20,9 @@
 //   4. Normalizes dynamic sections; converts legacy entities/endpoints
 //      into table sections when "sections" is absent.
 //   5. Normalizes "summary" into a string[] (Stage 5 bullet list).
-//   6. Returns null when the content cannot be interpreted at all,
+//   6. Normalizes "title" into a non-empty string, falling back to the
+//      previous hard-coded header for legacy payloads.
+//   7. Returns null when the content cannot be interpreted at all,
 //      so the caller can fall back to plain Markdown rendering.
 
 import type {
@@ -40,6 +44,22 @@ const isString = (value: unknown): value is string =>
 
 const toStringArray = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter(isString) : [];
+
+// Fallback title used for legacy plan payloads that predate the AI-
+// generated title field. Matches the previous hard-coded card header
+// byte-for-byte so old sessions keep rendering the same way.
+const DEFAULT_PLAN_TITLE = 'Development Plan';
+
+// ---------------------------------------------------------------------------
+// Title parsing (AI-generated plan header)
+// ---------------------------------------------------------------------------
+
+function parseTitle(value: unknown): string {
+  if (isString(value)) {
+    return value;
+  }
+  return DEFAULT_PLAN_TITLE;
+}
 
 // ---------------------------------------------------------------------------
 // Summary parsing (Stage 5)
@@ -428,6 +448,7 @@ function parsePlan(candidate: Record<string, unknown>): ProjectPlan | null {
 
   return {
     kind: 'plan',
+    title: parseTitle(candidate.title),
     summary,
     stack,
     sections,

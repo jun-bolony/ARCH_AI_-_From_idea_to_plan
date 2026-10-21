@@ -75,6 +75,14 @@ export interface ApiResponse<T = unknown> {
 // Only these bullets are shown in the collapsed card; the rest of the plan
 // is revealed when the user expands the card.
 //
+// AI-generated plan title (post-Stage 15): "title" is a short, project-
+// specific header that replaces the previously hard-coded "Development
+// Plan" label on the IdeaCard / DiffPlanCard header. It is written in
+// the user's language and mirrors what the plan is about, so the user
+// can recognize each card at a glance. Legacy sessions that predate the
+// field are upgraded by the parser, which falls back to 'Development
+// Plan' when "title" is missing.
+//
 // If parsing fails entirely, the raw content is rendered as Markdown.
 // ---------------------------------------------------------------------------
 
@@ -118,6 +126,12 @@ export interface ProjectPlanRisk {
 
 export interface ProjectPlan {
   kind: 'plan';
+  // AI-generated, user-language, 2-6 word title naming the project.
+  // Rendered as the header of the IdeaCard / DiffPlanCard. Always
+  // present: the parser falls back to 'Development Plan' when the
+  // model omits the field (legacy payloads) so the card header never
+  // becomes empty.
+  title: string;
   summary: string[];
   stack: ProjectStackArea[];
   sections: ProjectSection[];
