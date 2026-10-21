@@ -55,6 +55,15 @@
 //     "overflow: hidden" wrapper. That wrapper is scoped to the animated
 //     region only and does not introduce a second scrollbar.
 //
+// Collapse-to-summary scroll (post-Stage 15 refinement):
+//   - The summary wrapper carries a `data-summary-id` attribute so
+//     ChatPage can measure whether the summary is currently visible
+//     inside the feed's viewport when the user collapses the card.
+//     If it is not visible, ChatPage smoothly scrolls the row back
+//     to the top of the feed (unless the card is the last visual
+//     row, in which case collapsing it already reveals the summary
+//     naturally).
+//
 // Search integration:
 //   - Accepts an optional `query`. Every textual field is rendered
 //     through HighlightedText so matches are wrapped in
@@ -388,8 +397,11 @@ function IdeaCardComponent({
 
       <CardContent>
         <Stack spacing={2}>
-          {/* Summary (mandatory, always visible; doubles as collapsed preview) */}
-          <Box>
+          {/* Summary (mandatory, always visible; doubles as collapsed preview).
+              The `data-summary-id` attribute lets ChatPage measure the
+              summary's position on collapse and decide whether to scroll
+              the feed back to this card. */}
+          <Box data-summary-id={messageId}>
             <SectionHeader
               icon={<ArticleOutlinedIcon fontSize="small" color="primary" />}
               title="Summary"

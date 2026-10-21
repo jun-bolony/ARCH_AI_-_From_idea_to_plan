@@ -94,6 +94,27 @@
 //     mutation (rating, deleting, toggling a plan card, search query
 //     change, dialog open, ...) leaves the scroll position untouched.
 //
+// Collapse-to-summary scroll (post-Stage 15 refinement):
+//   - When a card is collapsed while the Summary section is outside the
+//     feed's visible area, ChatPage smoothly scrolls the card's row back
+//     to the top of the viewport. The exception is a card that is the
+//     last visual row of the feed: collapsing it already reveals the
+//     summary because there is nothing below to push it out of view.
+//   - Compare-pair rows are exempt from the "last row" exception: one
+//     side collapsing does not shrink the row because the other side
+//     keeps the height, so the summary may still be hidden and the
+//     scroll is required.
+//   - The row anchor id used by the scroll is resolved through
+//     resolveRowAnchorId: the outer row-level DOM id is rendered only
+//     on the left side of a compare pair, so collapsing the right card
+//     must fall back to the pair's first message id.
+//   - The smooth scroll is scheduled to START only AFTER the collapse
+//     CSS-grid animation has settled. Running both motions
+//     simultaneously caused a visible shake in the feed. The current
+//     delay is COLLAPSE_SCROLL_DELAY_MS = 1000 ms (a full second), which
+//     is well beyond the ~250 ms animation, so the card is fully at
+//     rest before the scroll begins.
+//
 // MUI v9 notes.
 //
 // React 19 note: use explicit ReactNode types.
@@ -277,6 +298,16 @@ import {
 } from './chatPageHelpers';
 import type { RenderedMessage, RenderRow } from './chatPageHelpers';
 
+// Delay between the start of the collapse animation and the forced
+// smooth scroll. Set to a full second (1000 ms) so the ~250 ms
+// grid-template-rows animation has long finished and the feed has
+// reached its final layout before the scroll begins. This eliminates
+// the visible shake that occurred when both motions ran at once. The
+// search-active fast path (delayMs === 0) is unaffected: while a query
+// is active the card transition is disabled, so scrolling on the next
+// frame is already correct.
+const COLLAPSE_SCROLL_DELAY_MS = 1000;
+
 // Per-turn pairing info used by the regenerate / retry / edit handlers
 // and by the auto-scroll effect.
 interface TurnInfo {
@@ -351,6 +382,11 @@ function ChatPage() {
 
   const pendingScrollToBottomRef = useRef(true);
 
+  // Cancellation handle for the scheduled collapse-scroll. Stores either
+  // a cancelAnimationFrame or a clearTimeout closure, so a new toggle
+  // (and unmount) can cancel a pending scroll reliably.
+  const pendingCollapseScrollCancelRef = useRef<(() => void) | null>(null);
+
   const isScrolledUp = useScrolledUp(scrollContainerRef);
 
   useEffect(() => {
@@ -358,6 +394,17 @@ function ChatPage() {
       saveHistory(messages);
     }
   }, [messages, isStreaming]);
+
+  // Cancel any pending collapse-scroll on unmount so a delayed scroll
+  // cannot fire after the feed has been torn down.
+  useEffect(() => {
+    return () => {
+      if (pendingCollapseScrollCancelRef.current) {
+        pendingCollapseScrollCancelRef.current();
+        pendingCollapseScrollCancelRef.current = null;
+      }
+    };
+  }, []);
 
   // --- Search session effects (part 1) ----------------------------------
   //
@@ -943,7 +990,58 @@ function ChatPage() {
   const allPlansExpanded =
     planIds.length > 0 && planIds.every((id) => expandedIds.has(id));
 
+  // Ids of the messages that belong to the last visual row of the feed.
+  // Used by handleToggleCard to decide whether collapsing this card
+  // already reveals its summary naturally (nothing below to push it up).
+  //
+  // The exception only applies to a standalone card: for a compare pair,
+  // collapsing one side does not shrink the row because the other side
+  // keeps the height, so the summary may still be hidden and the
+  // collapse-to-summary scroll is required. Hence, for pair rows the
+  // set is intentionally left empty.
+  const lastRowMessageIds = useMemo<Set<string>>(() => {
+    if (renderedRows.length === 0) {
+      return new Set<string>();
+    }
+    const lastRow = renderedRows[renderedRows.length - 1];
+    if (lastRow.sides.length !== 1) {
+      return new Set<string>();
+    }
+    return new Set<string>(lastRow.sides.map((side) => side.message.id));
+  }, [renderedRows]);
+
+  // Resolve a message id to the id that is actually rendered as the
+  // row-level DOM anchor. ComparePairRow emits the anchor on the LEFT
+  // side only, so collapsing the RIGHT card of a pair must fall back to
+  // the pair's first message id. SingleMessageRow emits the anchor on
+  // the message itself, so single messages are returned unchanged.
+  const resolveRowAnchorId = useCallback(
+    (messageId: string): string => {
+      const message = messages.find((m) => m.id === messageId);
+      if (!message) {
+        return messageId;
+      }
+      if (message.comparePairId) {
+        const firstInPair = messages.find(
+          (m) => m.comparePairId === message.comparePairId,
+        );
+        return firstInPair ? firstInPair.id : messageId;
+      }
+      return messageId;
+    },
+    [messages],
+  );
+
   const handleToggleCard = useCallback((id: string): void => {
+    const wasExpanded = expandedIds.has(id);
+
+    // Cancel any pending collapse-scroll from a previous toggle: only
+    // the most recent collapse action drives the follow-up scroll.
+    if (pendingCollapseScrollCancelRef.current) {
+      pendingCollapseScrollCancelRef.current();
+      pendingCollapseScrollCancelRef.current = null;
+    }
+
     setExpandedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -953,7 +1051,100 @@ function ChatPage() {
       }
       return next;
     });
-  }, []);
+
+    if (!wasExpanded) {
+      // Expanding: keep the current scroll position untouched.
+      return;
+    }
+
+    // A force-expanded (search-driven) card does not visually collapse
+    // on toggle, so there is nothing meaningful to scroll to.
+    if (searchForceExpandedId === id) {
+      return;
+    }
+
+    // Collapsing. If the card is the last visual row, collapsing it
+    // already reveals the summary because there is nothing below to
+    // push it out of view. Skip the forced scroll in that case.
+    if (lastRowMessageIds.has(id)) {
+      return;
+    }
+
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+
+    // Locate the Summary section of the collapsing card. IdeaCard
+    // renders the `data-summary-id` attribute on the summary wrapper.
+    const summaryEl = container.querySelector<HTMLElement>(
+      `[data-summary-id="${id}"]`,
+    );
+    if (!summaryEl) {
+      return;
+    }
+
+    // The DOM has not been re-rendered yet (React batches the state
+    // update), so these measurements reflect the expanded card - i.e.
+    // "the moment of closing". If the summary is already visible, no
+    // forced scroll is needed.
+    const summaryRect = summaryEl.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const summaryVisible =
+      summaryRect.bottom > containerRect.top &&
+      summaryRect.top < containerRect.bottom;
+    if (summaryVisible) {
+      return;
+    }
+
+    // Resolve the row anchor id. For the right card of a compare pair
+    // the row-level DOM id is rendered on the left side only, so we
+    // must fall back to the first message of the same pair.
+    const anchorMessageId = resolveRowAnchorId(id);
+
+    // The card body runs a ~250 ms CSS-grid height transition on
+    // collapse. If that transition is active, wait for it to finish
+    // before starting the smooth scroll; running both motions at once
+    // causes visible jitter in the feed. The delay is set to a full
+    // second (COLLAPSE_SCROLL_DELAY_MS) so the card is fully at rest
+    // before the scroll begins. While the search is active (query
+    // non-empty) the transition is disabled in IdeaCard, so we scroll
+    // on the next animation frame instead.
+    const animationActive = !searchQuery.trim();
+    const delayMs = animationActive ? COLLAPSE_SCROLL_DELAY_MS : 0;
+
+    if (delayMs === 0) {
+      const rafId = window.requestAnimationFrame(() => {
+        pendingCollapseScrollCancelRef.current = null;
+        const anchorEl = document.getElementById(
+          anchorDomId(anchorMessageId),
+        );
+        if (anchorEl) {
+          anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+      pendingCollapseScrollCancelRef.current = () =>
+        window.cancelAnimationFrame(rafId);
+    } else {
+      const timeoutId = window.setTimeout(() => {
+        pendingCollapseScrollCancelRef.current = null;
+        const anchorEl = document.getElementById(
+          anchorDomId(anchorMessageId),
+        );
+        if (anchorEl) {
+          anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, delayMs);
+      pendingCollapseScrollCancelRef.current = () =>
+        window.clearTimeout(timeoutId);
+    }
+  }, [
+    expandedIds,
+    lastRowMessageIds,
+    resolveRowAnchorId,
+    searchForceExpandedId,
+    searchQuery,
+  ]);
 
   const handleToggleAll = useCallback((): void => {
     setExpandedIds((prev) => {
