@@ -191,46 +191,67 @@ export async function* streamChatCompletion(
     let hasYielded = false;
 
     try {
+      // Build the request body as a plain object so that
+      // provider-specific top-level body fields (e.g. OpenRouter's
+      // `provider`) can be merged in. OpenAI SDK v7 does not expose
+      // arbitrary extension fields (nor the historical `extra_body`
+      // passthrough) in its ChatCompletionCreateParamsBase type, yet
+      // OpenRouter accepts provider-specific fields directly in the
+      // request body and the SDK serializes that body verbatim at
+      // runtime.
+      //
+      // Provider-specific extras are spread FIRST so that the
+      // strongly-typed fields below cannot be accidentally overwritten
+      // by a misconfigured extraBodyParams entry. For Groq
+      // extraBodyParams is undefined; the spread of an empty object is
+      // a no-op and the final payload is byte-for-byte identical to
+      // the previous implementation.
+      //
+      // The cast below is safe: every field required by
+      // ChatCompletionCreateParamsStreaming is present in the object,
+      // extra fields are ignored by upstreams that do not recognize
+      // them, and no `any` is involved (the intermediate `unknown`
+      // keeps the assertion explicit and reviewable).
+      const requestBody = {
+        // v0.15.0: provider-specific extra body parameters merged at
+        // the top level. OpenRouter uses this to send
+        // `provider.require_parameters: true`, which forces routing
+        // only to endpoints that support the request parameters
+        // (specifically `response_format: json_object`).
+        ...(config.extraBodyParams ?? {}),
+        model,
+        messages,
+        stream: true,
+        temperature: 0.7,
+        // Prevent mid-response truncation on long structured answers.
+        // 8192 is well within every supported model's output limit.
+        max_tokens: 8192,
+        // Native JSON mode. Forces the model to emit a single valid
+        // JSON object and lets the provider optimize inference for
+        // structured output. This is the primary mitigation for the
+        // GPT-OSS 20B truncation bug (plans that stopped at the very
+        // end, inside Risks, after ~5 seconds of generation). The
+        // contract still allows Mode 2 ("answer") to carry arbitrary
+        // Markdown inside the "text" field - only the JSON wrapper
+        // is enforced, the payload remains untouched.
+        //
+        // Note: because this mode makes the provider validate the
+        // full response before streaming, an invalid generation
+        // surfaces as an APIError with code "json_validate_failed" -
+        // which isRetryableError() above treats as a retryable
+        // condition.
+        response_format: { type: 'json_object' },
+        // Ask the upstream to include a usage summary in the final
+        // SSE chunk. This is standard OpenAI API behavior and every
+        // supported OpenAI-compatible provider (currently Groq and
+        // OpenRouter) honors it. The final chunk carries an empty
+        // "choices" array and a populated "usage" object. Stage 9
+        // uses this to display per-response token accounting.
+        stream_options: { include_usage: true },
+      };
+
       const stream = await client.chat.completions.create(
-        {
-          model,
-          messages,
-          stream: true,
-          temperature: 0.7,
-          // Prevent mid-response truncation on long structured answers.
-          // 8192 is well within every supported model's output limit.
-          max_tokens: 8192,
-          // Native JSON mode. Forces the model to emit a single valid
-          // JSON object and lets the provider optimize inference for
-          // structured output. This is the primary mitigation for the
-          // GPT-OSS 20B truncation bug (plans that stopped at the very
-          // end, inside Risks, after ~5 seconds of generation). The
-          // contract still allows Mode 2 ("answer") to carry arbitrary
-          // Markdown inside the "text" field - only the JSON wrapper
-          // is enforced, the payload remains untouched.
-          //
-          // Note: because this mode makes the provider validate the
-          // full response before streaming, an invalid generation
-          // surfaces as an APIError with code "json_validate_failed" -
-          // which isRetryableError() above treats as a retryable
-          // condition.
-          response_format: { type: 'json_object' },
-          // Ask the upstream to include a usage summary in the final
-          // SSE chunk. This is standard OpenAI API behavior and every
-          // supported OpenAI-compatible provider (currently Groq and
-          // OpenRouter) honors it. The final chunk carries an empty
-          // "choices" array and a populated "usage" object. Stage 9
-          // uses this to display per-response token accounting.
-          stream_options: { include_usage: true },
-          // v0.15.0: provider-specific extra body parameters merged
-          // into the JSON body via the OpenAI SDK's `extra_body`
-          // passthrough. OpenRouter uses this to send
-          // `provider.require_parameters: true`, which forces routing
-          // only to endpoints that support the request parameters
-          // (specifically `response_format: json_object`). Undefined
-          // for Groq; passing undefined is a no-op in the OpenAI SDK.
-          extra_body: config.extraBodyParams,
-        },
+        requestBody as unknown as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming,
         { signal }
       );
 
