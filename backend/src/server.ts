@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import chatRoutes from './routes/chatRoutes';
+import modelRoutes from './routes/modelRoutes';
 import { errorHandler } from './middleware/errorHandler';
 import {
   burstLimiter,
@@ -14,8 +15,16 @@ import {
   modelQuotaPeek,
   modelQuotaConsume,
 } from './middleware/modelQuotaLimiter';
-import { MODEL_LIMITS } from './config/rateLimits';
+import {
+  MODEL_LIMITS,
+  getModelLimitRule,
+  type ModelLimitRule,
+} from './config/rateLimits';
 import { getRemaining } from './utils/quotaStore';
+import {
+  getOpenRouterFreeModels,
+  getCachedOpenRouterFreeModels,
+} from './services/openrouterModels';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -27,12 +36,16 @@ const PORT = process.env.PORT || 3000;
 app.set('trust proxy', 1);
 
 // Validate that at least one AI provider key is present.
+//
+// v0.15.0: OpenRouter was added as a third independent provider, so
+// any one of the three keys is sufficient to boot the server.
 const hasGoogleKey = Boolean(process.env.GOOGLE_API_KEY);
 const hasGroqKey = Boolean(process.env.GROQ_API_KEY);
+const hasOpenRouterKey = Boolean(process.env.OPENROUTER_API_KEY);
 
-if (!hasGoogleKey && !hasGroqKey) {
+if (!hasGoogleKey && !hasGroqKey && !hasOpenRouterKey) {
   throw new Error(
-    'At least one AI provider API key must be defined: GOOGLE_API_KEY or GROQ_API_KEY.'
+    'At least one AI provider API key must be defined: GOOGLE_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY.'
   );
 }
 
@@ -94,37 +107,64 @@ app.get('/api/health', (_req, res) => {
 // a read-only, low-cost probe that the UI calls on mount and (via the
 // SSE quota payload) does not even need to call after every response.
 //
-// The response carries the per-model rules and the caller's remaining
-// per-IP counts. Global per-model counters are intentionally not
-// exposed: they are an internal safety net, not the user's quota.
+// v0.15.1: the response is extended to include the current dynamic
+// OpenRouter free-model whitelist. For every model in MODEL_LIMITS AND
+// every model in the current OpenRouter whitelist (or fallback list on
+// cold start), the caller's per-IP remaining count and the applicable
+// quota rule are reported. This lets the frontend ModelQuotaBadge
+// display the correct "N / M" for OpenRouter models without any
+// provider-specific UI code: the badge simply reads from /api/quota as
+// it already does for Gemini and Groq.
 app.get('/api/quota', (req, res) => {
   try {
     const ip = req.ip ?? 'unknown';
+    const limits: Record<string, ModelLimitRule> = { ...MODEL_LIMITS };
     const remaining: Record<string, number> = {};
 
-    for (const [model, rule] of Object.entries(MODEL_LIMITS)) {
+    // Static models (Groq + Gemini).
+    for (const [model, rule] of Object.entries(limits)) {
       remaining[model] = getRemaining(`ip:${ip}:${model}`, rule.perIpMax);
+    }
+
+    // Dynamic OpenRouter models. The cached whitelist is always
+    // available: getCachedOpenRouterFreeModels() returns the fallback
+    // list when the async fetch has not yet completed, so this
+    // endpoint never races with startup. If a model already has an
+    // exact MODEL_LIMITS entry (which cannot currently happen for
+    // :free models but is defended against here), the exact entry
+    // wins.
+    for (const model of getCachedOpenRouterFreeModels()) {
+      if (limits[model.id]) {
+        continue;
+      }
+      const rule = getModelLimitRule(model.id);
+      limits[model.id] = rule;
+      remaining[model.id] = getRemaining(`ip:${ip}:${model.id}`, rule.perIpMax);
     }
 
     res.status(200).json({
       success: true,
-      data: {
-        limits: MODEL_LIMITS,
-        remaining,
-      },
+      data: { limits, remaining },
     });
   } catch {
     // Mirrors the /api/health policy: a probe failure must not crash
     // the process. An empty snapshot is returned instead of an error.
     res.status(200).json({
       success: true,
-      data: {
-        limits: {},
-        remaining: {},
-      },
+      data: { limits: {}, remaining: {} },
     });
   }
 });
+
+// v0.15.1: dynamic model discovery endpoint.
+//
+// Returns the current OpenRouter free-model whitelist (capped at three
+// entries). Mounted next to /api/health and /api/quota, before
+// express.json() and before any rate limiter, for the same reasons:
+// it is a cheap GET that never touches an AI provider and must not be
+// pushed into 429 by a burst of chat traffic. The frontend calls it
+// once on page mount.
+app.use('/api/models', modelRoutes);
 
 app.use(express.json({ limit: '1mb' }));
 
@@ -176,4 +216,14 @@ app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`AI-Project-Architect backend running on port ${PORT}`);
+
+  // v0.15.1: warm the OpenRouter free-model whitelist cache on startup
+  // so that GET /api/quota and GET /api/models/openrouter-free return
+  // the live list (rather than the fallback) as soon as possible after
+  // a cold start. Errors are logged and swallowed: the service falls
+  // back to FALLBACK_MODELS on any failure, so a transient upstream
+  // hiccup never blocks startup.
+  void getOpenRouterFreeModels().catch((err) => {
+    console.error('[OpenRouter] Startup whitelist fetch failed:', err);
+  });
 });

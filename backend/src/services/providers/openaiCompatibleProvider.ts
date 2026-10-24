@@ -5,13 +5,15 @@ import type { ChatMessage, StreamChunk, TokenUsage } from '../../types/chat';
 
 // Universal provider for every OpenAI SDK-compatible upstream.
 //
-// This module replaces the former groqProvider.ts. Groq and any future
-// OpenAI-compatible provider share a single streaming implementation.
-// The only provider-specific inputs are injected via the ProviderConfig
-// passed by aiService.ts:
-//   - baseURL       (per provider)
-//   - apiKeyEnvVar  (per provider)
-//   - model id      (already resolved by getProviderForModel)
+// This module replaces the former groqProvider.ts. Groq, OpenRouter,
+// and any future OpenAI-compatible provider share a single streaming
+// implementation. The only provider-specific inputs are injected via
+// the ProviderConfig passed by aiService.ts:
+//   - baseURL          (per provider)
+//   - apiKeyEnvVar     (per provider)
+//   - model id         (already resolved by getProviderForModel)
+//   - defaultHeaders   (optional; e.g. OpenRouter attribution headers)
+//   - extraBodyParams  (optional; e.g. OpenRouter provider.require_parameters)
 //
 // The retry policy and the JSON-mode contract are identical across all
 // OpenAI-compatible providers because:
@@ -52,6 +54,10 @@ function getClient(config: ProviderConfig): OpenAI {
     baseURL: config.baseURL,
     apiKey,
     maxRetries: 0,
+    // v0.15.0: provider-specific analytics / attribution headers.
+    // Used by OpenRouter for the HTTP-Referer / X-Title pair. Undefined
+    // for Groq; passing undefined is a no-op in the OpenAI SDK.
+    defaultHeaders: config.defaultHeaders,
   });
 
   clientCache.set(config.name, client);
@@ -211,11 +217,19 @@ export async function* streamChatCompletion(
           response_format: { type: 'json_object' },
           // Ask the upstream to include a usage summary in the final
           // SSE chunk. This is standard OpenAI API behavior and every
-          // supported OpenAI-compatible provider (currently Groq)
-          // honors it. The final chunk carries an empty "choices"
-          // array and a populated "usage" object. Stage 9 uses this
-          // to display per-response token accounting.
+          // supported OpenAI-compatible provider (currently Groq and
+          // OpenRouter) honors it. The final chunk carries an empty
+          // "choices" array and a populated "usage" object. Stage 9
+          // uses this to display per-response token accounting.
           stream_options: { include_usage: true },
+          // v0.15.0: provider-specific extra body parameters merged
+          // into the JSON body via the OpenAI SDK's `extra_body`
+          // passthrough. OpenRouter uses this to send
+          // `provider.require_parameters: true`, which forces routing
+          // only to endpoints that support the request parameters
+          // (specifically `response_format: json_object`). Undefined
+          // for Groq; passing undefined is a no-op in the OpenAI SDK.
+          extra_body: config.extraBodyParams,
         },
         { signal }
       );

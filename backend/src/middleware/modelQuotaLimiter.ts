@@ -8,9 +8,9 @@
 //
 // Layer 2 (global per model): what all IPs together may spend on this
 // specific model per day. This mirrors the upstream API key quota:
-// Google and Groq count requests per key, not per IP, so without this
-// layer a handful of IPs could still exhaust the shared upstream
-// budget even if each individual IP stayed under its own cap.
+// Google, Groq, and OpenRouter count requests per key, not per IP, so
+// without this layer a handful of IPs could still exhaust the shared
+// upstream budget even if each individual IP stayed under its own cap.
 //
 // v0.13.1: the middleware was split into two phases so that the
 // model-quota rejection takes priority over the burst limiter.
@@ -45,9 +45,16 @@
 // per-IP layer: the request will not be served anyway, and one
 // "wasted" per-IP unit is preferable to a race-prone rollback path.
 // The peek phase will catch this case on the next request.
+//
+// v0.15.1: the per-model rule is now resolved through
+// getModelLimitRule(model) instead of a direct MODEL_LIMITS lookup.
+// This routes every OpenRouter ":free" model to
+// OPENROUTER_FREE_LIMIT, so the quota automatically applies to any
+// model returned by the dynamic whitelist without requiring an edit to
+// rateLimits.ts whenever the whitelist changes.
 
 import type { Request, Response, NextFunction } from 'express';
-import { MODEL_LIMITS, DEFAULT_MODEL_LIMIT } from '../config/rateLimits';
+import { getModelLimitRule } from '../config/rateLimits';
 import { consume, getRemaining } from '../utils/quotaStore';
 
 // Shape of the value attached to res.locals.quota by the consume phase.
@@ -94,7 +101,7 @@ export function modelQuotaPeek(
     return;
   }
 
-  const rule = MODEL_LIMITS[model] ?? DEFAULT_MODEL_LIMIT;
+  const rule = getModelLimitRule(model);
   const ip = req.ip ?? 'unknown';
 
   const ipRemaining = getRemaining(`ip:${ip}:${model}`, rule.perIpMax);
@@ -142,7 +149,7 @@ export function modelQuotaConsume(
     return;
   }
 
-  const rule = MODEL_LIMITS[model] ?? DEFAULT_MODEL_LIMIT;
+  const rule = getModelLimitRule(model);
   const ip = req.ip ?? 'unknown';
 
   const ipResult = consume(`ip:${ip}:${model}`, rule.perIpMax, rule.windowMs);

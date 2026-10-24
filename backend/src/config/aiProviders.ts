@@ -8,9 +8,9 @@
 //                           structured plans. See googleProvider.ts.
 //
 //   - 'openai-compatible' : uses the OpenAI SDK pointed at a
-//                           provider-specific baseURL. Groq and any
-//                           future OpenAI-compatible upstream share a
-//                           single implementation in
+//                           provider-specific baseURL. Groq, OpenRouter,
+//                           and any future OpenAI-compatible upstream
+//                           share a single implementation in
 //                           openaiCompatibleProvider.ts.
 
 import { AIProviderError } from '../utils/aiError';
@@ -24,6 +24,18 @@ export interface ProviderConfig {
   apiKeyEnvVar: string;
   defaultModel: string;
   models: string[];
+  // v0.15.0: optional extra HTTP headers for upstreams that use them
+  // for analytics or attribution (OpenRouter). Undefined for providers
+  // that do not need them; the OpenAI SDK client is created without
+  // any extra headers in that case.
+  defaultHeaders?: Record<string, string>;
+  // v0.15.0: optional extra body parameters merged into every request
+  // via the OpenAI SDK's `extra_body` passthrough. OpenRouter uses this
+  // to send `provider.require_parameters: true`, which forces routing
+  // only to endpoints that support the request parameters (specifically
+  // `response_format: json_object`). Undefined for providers that do
+  // not need it (e.g. Groq).
+  extraBodyParams?: Record<string, unknown>;
 }
 
 // The model used when a chat request omits the "model" field.
@@ -71,6 +83,61 @@ export const providers: Record<string, ProviderConfig> = {
       'gemini-3.5-flash',
     ],
   },
+  // v0.15.0 / v0.15.1: OpenRouter integration.
+  //
+  // OpenRouter is an OpenAI-compatible aggregator that exposes dozens of
+  // upstream models (including many free ones) behind a single API key
+  // and a single base URL. The universal openaiCompatibleProvider.ts
+  // handles it with no code changes.
+  //
+  // The "models" array is intentionally empty: the whitelist of free
+  // OpenRouter models is fetched at runtime from OpenRouter's /models
+  // endpoint (see services/openrouterModels.ts) and capped at exactly
+  // three entries. Static entries in this array would go stale within
+  // weeks as OpenRouter adds and removes free models. The dynamic
+  // whitelist is exposed to the frontend via GET /api/models/openrouter-free.
+  //
+  // Any model whose id ends with ":free" is routed here by
+  // getProviderForModel below, regardless of whether it appears in the
+  // current whitelist. This permissive check exists so that (a) a
+  // session that started before a whitelist refresh can still complete,
+  // and (b) an upstream whitelist gap on cold start does not prevent
+  // requests from succeeding for a model that was cached client-side.
+  //
+  // `extraBodyParams` forces OpenRouter to route each request only to
+  // endpoints that support the parameters we send. Without this, a
+  // model served by multiple upstream providers (one JSON-capable,
+  // one not) could occasionally be routed to the wrong endpoint,
+  // producing an upstream 400 that we cannot distinguish from a
+  // genuine sampling failure.
+  openrouter: {
+    name: 'OpenRouter',
+    sdk: 'openai-compatible',
+    baseURL: 'https://openrouter.ai/api/v1',
+    apiKeyEnvVar: 'OPENROUTER_API_KEY',
+    // Documentation only. The actual default for getDefaultModel() is
+    // the top-level DEFAULT_MODEL above (a Groq model), so this field
+    // is never consulted by the runtime for OpenRouter. It is kept
+    // here to satisfy the ProviderConfig interface and to document a
+    // sensible baseline for future tooling.
+    defaultModel: 'nvidia/nemotron-3-super-120b-a12b:free',
+    models: [],
+    // Recommended by OpenRouter for attribution / analytics. Optional
+    // but included so the project shows up in the OpenRouter dashboard
+    // with a recognizable name. The referer falls back to the public
+    // deployment URL when FRONTEND_URL is not set at module load time,
+    // which only affects the analytics label - never routing or auth.
+    defaultHeaders: {
+      'HTTP-Referer':
+        process.env.FRONTEND_URL ?? 'https://ai-project-architect.vercel.app',
+      'X-Title': 'AI-Project-Architect',
+    },
+    // Force OpenRouter to route only to endpoints that support the
+    // parameters we send. See the provider comment above.
+    extraBodyParams: {
+      provider: { require_parameters: true },
+    },
+  },
 };
 
 // Returns the provider configuration that supports the given model.
@@ -78,6 +145,14 @@ export const providers: Record<string, ProviderConfig> = {
 // unknown instead of silently falling back to the default provider
 // (which used to cause 404s). The typed code is forwarded by the chat
 // controller to the frontend so the user sees a friendly message.
+//
+// v0.15.1: dynamic OpenRouter support. The static iteration below
+// covers Groq and Google exhaustively. OpenRouter models are dynamic:
+// their ids are only known at runtime from GET /api/models/openrouter-free.
+// The OpenRouter free tier uses the ":free" suffix as its canonical
+// marker, so any model with that suffix is routed to OpenRouter. This
+// check runs only after the static lookup produced no match, so Groq
+// and Google models are unaffected.
 export function getProviderForModel(model: string): ProviderConfig {
   for (const provider of Object.values(providers)) {
     if (provider.models.includes(model)) {
@@ -85,8 +160,13 @@ export function getProviderForModel(model: string): ProviderConfig {
     }
   }
 
+  if (model.endsWith(':free')) {
+    return providers.openrouter;
+  }
+
   const availableModels = Object.values(providers)
     .flatMap((provider) => provider.models)
+    .concat('any OpenRouter model with the ":free" suffix (dynamic whitelist)')
     .join(', ');
 
   throw new AIProviderError(

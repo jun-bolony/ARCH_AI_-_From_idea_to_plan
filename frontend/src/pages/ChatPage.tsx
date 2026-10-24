@@ -179,6 +179,19 @@
 //     ResizeObserver (viewport changes), and combine it with the
 //     user's own scroll position when deciding whether the FAB is
 //     visible.
+//
+// v0.15.1 (dynamic OpenRouter whitelist):
+//   - The model selector is now populated from getAllModels() (the
+//     merged static + dynamic registry) instead of directly from
+//     AVAILABLE_MODELS.
+//   - useOpenRouterModels() runs once on mount. When the fetch
+//     succeeds, registerDynamicModels updates the registry and the
+//     hook's internal setState re-renders ChatPage, so getAllModels()
+//     returns the extended list on the next pass.
+//   - AVAILABLE_MODELS is still imported for the initial selectedModel
+//     value. The initial value must be the first static Groq model so
+//     it matches the backend's DEFAULT_MODEL regardless of any dynamic
+//     registry state.
 import {
   useCallback,
   useEffect,
@@ -245,6 +258,7 @@ import SuccessSnackbar from '../components/common/SuccessSnackbar';
 import { useScrolledUp } from '../hooks/useScrolledUp';
 import { useScrollSpy } from '../hooks/useScrollSpy';
 import { useQuotaStatus } from '../hooks/useQuotaStatus';
+import { useOpenRouterModels } from '../hooks/useOpenRouterModels';
 import { streamChat } from '../services/api';
 import type { QuotaPayload } from '../services/api';
 import { AVAILABLE_MODELS } from '../types/chat';
@@ -259,6 +273,7 @@ import type {
 import { anchorDomId, buildNavAnchors } from '../utils/chatNavigation';
 import { copyToClipboard } from '../utils/clipboard';
 import { planToMermaid } from '../utils/exportFormats';
+import { getAllModels } from '../utils/modelRegistry';
 import { parseProjectResponse } from '../utils/parseProjectPlan';
 import {
   clearHistory,
@@ -371,6 +386,21 @@ function ChatPage() {
   // --- End search session state -----------------------------------------
 
   const { quota, applyStreamQuota } = useQuotaStatus();
+
+  // v0.15.1: dynamic OpenRouter free-model whitelist.
+  //
+  // The hook fetches GET /api/models/openrouter-free once on mount and
+  // registers the result in utils/modelRegistry. When the fetch
+  // succeeds, the hook's internal setState re-renders ChatPage, so the
+  // getAllModels() calls in the JSX below return the extended list on
+  // the next pass. On failure the registry is unchanged, and the
+  // selector keeps showing only the static Groq + Google models.
+  //
+  // The return value is intentionally ignored here: reactivity is
+  // driven by the hook's internal state, and getAllModels() returns a
+  // cached snapshot (see rebuildSnapshot in modelRegistry.ts), so no
+  // additional state or memoization is required at this level.
+  useOpenRouterModels();
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -1872,6 +1902,17 @@ function ChatPage() {
   const showScrollToBottom =
     isScrolledUp && feedHasOverflow && messages.length > 0;
 
+  // v0.15.1: model options for the selectors. getAllModels() returns a
+  // cached snapshot (rebuilt only when registerDynamicModels marks the
+  // registry dirty), so calling it here on every render is cheap and
+  // returns a stable reference between mutations.
+  //
+  // Reactivity comes from useOpenRouterModels() above: its internal
+  // setState re-renders ChatPage when the fetch completes, and this
+  // re-render is the trigger that makes getAllModels() return the
+  // extended list.
+  const modelOptions = getAllModels();
+
   return (
     <>
       {navRailVisible ? (
@@ -2025,7 +2066,7 @@ function ChatPage() {
                         onChange={(event) => setCompareModelA(event.target.value)}
                         disabled={isStreaming}
                       >
-                        {AVAILABLE_MODELS.map((option) => (
+                        {modelOptions.map((option) => (
                           <MenuItem key={option.value} value={option.value}>
                             {option.label}
                           </MenuItem>
@@ -2043,7 +2084,7 @@ function ChatPage() {
                         onChange={(event) => setCompareModelB(event.target.value)}
                         disabled={isStreaming}
                       >
-                        {AVAILABLE_MODELS.map((option) => (
+                        {modelOptions.map((option) => (
                           <MenuItem key={option.value} value={option.value}>
                             {option.label}
                           </MenuItem>
@@ -2079,7 +2120,7 @@ function ChatPage() {
                         onChange={handleModelChange}
                         disabled={isStreaming}
                       >
-                        {AVAILABLE_MODELS.map((option) => (
+                        {modelOptions.map((option) => (
                           <MenuItem key={option.value} value={option.value}>
                             {option.label}
                           </MenuItem>

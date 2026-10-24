@@ -28,6 +28,19 @@
 //     coded "Development Plan". This keeps the model's context
 //     self-consistent across turns: the model sees the same header
 //     that the user sees in the card.
+//
+// v0.15.1 (dynamic OpenRouter whitelist):
+//   - getModelLabel now delegates to the model registry in
+//     utils/modelRegistry. The registry is pre-populated at module load
+//     with the static AVAILABLE_MODELS (Groq + Google) and is extended
+//     at runtime by useOpenRouterModels with the OpenRouter free-model
+//     whitelist. This keeps every model-label consumer (message chips,
+//     ModelQuotaBadge, filter sidebar) on the same source of truth
+//     without touching call sites.
+//   - AVAILABLE_MODELS itself is still imported here for the Compare
+//     defaults (DEFAULT_COMPARE_MODEL_A / B). Those defaults must
+//     remain static so that the out-of-the-box compare pair stays
+//     Groq-vs-Google regardless of which dynamic models are loaded.
 
 import { AVAILABLE_MODELS } from '../types/chat';
 import type {
@@ -35,6 +48,7 @@ import type {
   ProjectResponse,
   UIMessage,
 } from '../types/chat';
+import { getModelLabel as lookupModelLabel } from '../utils/modelRegistry';
 import { parseProjectResponse } from '../utils/parseProjectPlan';
 
 // A parsed message entry. In single mode each entry becomes its own row
@@ -57,6 +71,10 @@ export interface RenderRow {
 // is used as the default for Model B so that the out-of-the-box
 // comparison shows a cross-provider pair (Groq vs Google) rather than
 // two models from the same provider.
+//
+// Both defaults are computed from AVAILABLE_MODELS (the static list),
+// not from getAllModels(), so that the initial compare pair never
+// depends on which dynamic models happen to be loaded at runtime.
 export const DEFAULT_COMPARE_MODEL_A = AVAILABLE_MODELS[0].value;
 export const DEFAULT_COMPARE_MODEL_B =
   AVAILABLE_MODELS.find((option) => option.value.startsWith('gemini-'))
@@ -70,15 +88,17 @@ export const DEFAULT_COMPARE_MODEL_B =
 export const generateId = (): string =>
   `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 
-// Returns the human-readable label for a given model id. Falls back to
-// the raw id when the model is not in AVAILABLE_MODELS (for example,
-// when restoring history written by an older version of the app).
+// Returns the human-readable label for a given model id.
+//
+// v0.15.1: delegates the lookup to utils/modelRegistry so that
+// dynamically-fetched OpenRouter models resolve through the same code
+// path as static Groq / Google models. The empty-input fallback
+// ('Assistant') is preserved at this level to match the pre-v0.15.1
+// behavior of this function (the registry itself returns an empty
+// string for undefined so it can be used in contexts where "Assistant"
+// would be misleading, e.g. quota badges with no selected model).
 export function getModelLabel(modelId?: string): string {
-  if (!modelId) {
-    return 'Assistant';
-  }
-  const found = AVAILABLE_MODELS.find((option) => option.value === modelId);
-  return found ? found.label : modelId;
+  return modelId ? lookupModelLabel(modelId) : 'Assistant';
 }
 
 // Formats a latency value (in milliseconds) into a compact human
