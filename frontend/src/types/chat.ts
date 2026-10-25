@@ -174,6 +174,10 @@ export interface AvailableModel {
 // utils/modelRegistry.ts.
 //
 // Removed models:
+//   - gemini-flash-latest: removed as a duplicate of gemini-3.8-flash
+//     (the alias resolved to the same upstream model). Keeping only the
+//     explicit versioned id removes redundant quota accounting and a
+//     duplicated entry in the selector.
 //   - gemini-3.7-flash: consistently returned 503 UNAVAILABLE on the
 //     free tier.
 //   - qwen/qwen3.6-27b: Groq's API now returns 404 NOT_FOUND for it -
@@ -184,7 +188,6 @@ export const AVAILABLE_MODELS: readonly AvailableModel[] = [
   { value: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B (Groq)' },
   { value: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B (Groq)' },
   // Google
-  { value: 'gemini-flash-latest', label: 'Gemini Flash Latest (Google)' },
   { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Google)' },
   { value: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Google)' },
   { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Google)' },

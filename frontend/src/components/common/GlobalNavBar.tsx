@@ -10,7 +10,7 @@ import GitHubIcon from '@mui/icons-material/GitHub';
 import type { ReactNode } from 'react';
 
 // TODO: update the URL if the public repository moves.
-const GITHUB_URL = 'https://github.com/jun-bolony/AI-Project-Architect';
+const GITHUB_URL = 'https://github.com/jun-bolony/Architector_AI';
 
 function GlobalNavBar(): ReactNode {
   return (

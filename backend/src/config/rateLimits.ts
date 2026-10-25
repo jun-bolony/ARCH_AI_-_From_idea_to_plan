@@ -28,6 +28,10 @@
 // ":free". This makes the quota automatically correct for every
 // OpenRouter free model the dynamic whitelist returns, including
 // models that were not known when this file was written.
+//
+// v0.15.2: the entry for gemini-flash-latest was removed together with
+// the model itself (it duplicated gemini-3.8-flash). The remaining
+// three Gemini models keep the same per-model budget.
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 const FORCE_STRICT = process.env.RATE_LIMIT_STRICT === 'true';
@@ -76,8 +80,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // models are handled dynamically by getModelLimitRule() below, so that
 // the quota automatically applies to every model the whitelist returns
 // without requiring edits to this file whenever the whitelist changes.
+//
+// Note: gemini-flash-latest is intentionally absent. It was removed
+// from the project as a duplicate of gemini-3.8-flash, so no quota
+// bucket is needed for it. Any legacy session that still references
+// the old id falls back to DEFAULT_MODEL_LIMIT below.
 export const MODEL_LIMITS: Record<string, ModelLimitRule> = {
-  'gemini-flash-latest': { perIpMax: 2, globalMax: 14, windowMs: DAY_MS },
   'gemini-3.8-flash':    { perIpMax: 2, globalMax: 14, windowMs: DAY_MS },
   'gemini-3.6-flash':    { perIpMax: 2, globalMax: 14, windowMs: DAY_MS },
   'gemini-3.5-flash':    { perIpMax: 2, globalMax: 14, windowMs: DAY_MS },

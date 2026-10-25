@@ -69,15 +69,19 @@ export const providers: Record<string, ProviderConfig> = {
     sdk: 'google-native',
     baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/',
     apiKeyEnvVar: 'GOOGLE_API_KEY',
-    // gemini-flash-latest is a stable alias that always resolves to the
-    // current recommended Flash model. Using it as the default prevents
-    // breakage when Google deprecates a specific version.
+    // gemini-3.8-flash is used as the default Google model. The
+    // previous alias gemini-flash-latest was removed from the project
+    // because it duplicated gemini-3.8-flash (the alias resolves to the
+    // same upstream model) while adding a second independent quota
+    // bucket to MODEL_LIMITS. Keeping only the explicit versioned id
+    // removes that redundancy and keeps the free-tier accounting
+    // simple.
     //
-    // Note: gemini-3.7-flash was removed because it consistently returned
-    // 503 UNAVAILABLE on the free tier, making it unusable in practice.
-    defaultModel: 'gemini-flash-latest',
+    // Note: gemini-3.7-flash was removed because it consistently
+    // returned 503 UNAVAILABLE on the free tier, making it unusable in
+    // practice.
+    defaultModel: 'gemini-3.8-flash',
     models: [
-      'gemini-flash-latest',
       'gemini-3.8-flash',
       'gemini-3.6-flash',
       'gemini-3.5-flash',

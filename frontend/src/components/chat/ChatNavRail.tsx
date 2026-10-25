@@ -31,6 +31,21 @@
 //
 // Tooltips open to the LEFT (placement="left"), toward the feed, so a
 // long request preview is not clipped by the viewport edge.
+//
+// Hover highlight for inactive markers (v0.15.2):
+//   - Inactive pill markers use the dim `divider` color by default.
+//     Hovering the 22x12 hit-box brightens the pill to `text.secondary`
+//     (rgba(255,255,255,0.7) in the dark theme), giving the user a clear
+//     "this row is clickable" affordance without competing visually
+//     with the active marker (`primary.main`, colored).
+//   - The hover is implemented as a CSS child selector on the parent
+//     hit-box (`&:hover .nav-rail-mark`) so the user only needs to hover
+//     the generous 22x12 area, not the 3px-tall pill itself.
+//   - The existing `transition: 'all 120ms ease'` on the pill already
+//     covers background-color, so the brightness change is smooth with
+//     no extra CSS.
+//   - The orphan warning icon is intentionally NOT affected: it is a
+//     warning glyph, already visually salient, not a "division".
 
 import { memo } from 'react';
 import type { ReactNode } from 'react';
@@ -119,6 +134,14 @@ const ChatNavRail = memo(function ChatNavRail({
                 outline: 'none',
                 '&:hover': {
                   bgcolor: 'action.hover',
+                  // Brighten the inactive pill marker on hover. The
+                  // active marker stays `primary.main` (no-op here);
+                  // the hover only affects the dim `divider` state.
+                  // Scoped to `.nav-rail-mark` so the orphan warning
+                  // icon is not affected.
+                  '& .nav-rail-mark': {
+                    bgcolor: isActive ? 'primary.main' : 'text.secondary',
+                  },
                 },
                 '&:focus-visible': {
                   boxShadow: (theme) =>
@@ -136,6 +159,7 @@ const ChatNavRail = memo(function ChatNavRail({
                 />
               ) : (
                 <Box
+                  className="nav-rail-mark"
                   sx={{
                     width: isActive ? 14 : 8,
                     height: 3,
