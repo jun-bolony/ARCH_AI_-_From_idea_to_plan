@@ -52,6 +52,36 @@
 // OPENROUTER_FREE_LIMIT, so the quota automatically applies to any
 // model returned by the dynamic whitelist without requiring an edit to
 // rateLimits.ts whenever the whitelist changes.
+//
+// v0.15.2 (diagnostic): added opt-in verbose logging controlled by the
+// DEBUG_QUOTA environment variable. It exists to diagnose a reported
+// issue where opening the app in several browser tabs appears to grant
+// fresh per-IP quota on each tab. The logs let an operator distinguish
+// between the four plausible causes without any additional tooling:
+//
+//   1. Multiple Render instances. Every log line carries `pid`; a pid
+//      that changes between two requests proves the in-memory
+//      quotaStore is being served by two separate processes, and
+//      per-IP accounting cannot possibly be shared across them.
+//   2. Unstable req.ip behind trust proxy. Every log line carries the
+//      resolved `ip` and the raw `x-forwarded-for` header, so an IP
+//      that changes between tabs (or a header that resolves to the
+//      Render edge IP instead of the client IP) is immediately
+//      visible.
+//   3. Stale UI. A "peek" line that admits a request followed by a
+//      "consume" line that drops the remaining count to zero, while
+//      the ModelQuotaBadge in a fresh tab still shows the pre-consume
+//      value, points at the frontend cache rather than the backend.
+//   4. Bug in the store key. The log lines include the exact per-IP
+//      and global keys, so a key mismatch between peek and consume
+//      (or between /api/quota and the middleware) is directly
+//      comparable.
+//
+// The flag is off by default; set DEBUG_QUOTA=true in the Render
+// environment (or in a local .env) to enable it while diagnosing. The
+// logging adds no behavior of its own: it never mutates state, never
+// changes control flow, and is fully removed from the hot path when
+// the flag is off.
 
 import type { Request, Response, NextFunction } from 'express';
 import { getModelLimitRule } from '../config/rateLimits';
@@ -63,6 +93,54 @@ export interface QuotaLocals {
   model: string;
   remaining: number;
   resetAt: number;
+}
+
+// Diagnostic flag. Off by default so production logs stay clean.
+const DEBUG_QUOTA = process.env.DEBUG_QUOTA === 'true';
+
+// Structured per-request quota log line. Fields are chosen to answer
+// the four diagnostic questions above in a single grep:
+//
+//   - pid               : are two requests served by the same process?
+//   - ip / xff          : is req.ip stable across tabs, and does it
+//                         match the client IP rather than the Render
+//                         edge IP?
+//   - model             : which model the rule and the keys were
+//                         built for.
+//   - ipKey / globalKey : the exact store keys used by peek and
+//                         consume.
+//   - ipRemaining /
+//     globalRemaining   : the pre-decision state in peek, the
+//                         post-decision state in consume.
+//   - phase / note      : which middleware produced the line and what
+//                         it decided ("admit", "ip-exhausted", ...).
+function debugLog(
+  phase: 'peek' | 'consume',
+  data: {
+    ip: string;
+    xff: string | string[] | undefined;
+    model: string;
+    ipKey?: string;
+    globalKey?: string;
+    ipRemaining?: number;
+    globalRemaining?: number;
+    perIpMax?: number;
+    globalMax?: number;
+    note: string;
+  },
+): void {
+  if (!DEBUG_QUOTA) {
+    return;
+  }
+  console.log(
+    '[quota]',
+    JSON.stringify({
+      ts: new Date().toISOString(),
+      phase,
+      pid: process.pid,
+      ...data,
+    }),
+  );
 }
 
 // Extracts the requested model id from the parsed request body. Returns
@@ -97,14 +175,47 @@ export function modelQuotaPeek(
 ): void {
   const model = getRequestedModel(req);
   if (!model) {
+    debugLog('peek', {
+      ip: req.ip ?? 'unknown',
+      xff: req.headers['x-forwarded-for'],
+      model: '<missing>',
+      note: 'no-model-skip',
+    });
     next();
     return;
   }
 
   const rule = getModelLimitRule(model);
   const ip = req.ip ?? 'unknown';
+  const ipKey = `ip:${ip}:${model}`;
+  const globalKey = `global:${model}`;
 
-  const ipRemaining = getRemaining(`ip:${ip}:${model}`, rule.perIpMax);
+  // Both counters are read up front so that a single diagnostic line
+  // shows the complete state the decision is based on. getRemaining is
+  // pure (read-only, no side effects), so computing the global counter
+  // even when the per-IP counter is already exhausted is safe and
+  // keeps the original sequential decision semantics intact below.
+  const ipRemaining = getRemaining(ipKey, rule.perIpMax);
+  const globalRemaining = getRemaining(globalKey, rule.globalMax);
+
+  debugLog('peek', {
+    ip,
+    xff: req.headers['x-forwarded-for'],
+    model,
+    ipKey,
+    globalKey,
+    ipRemaining,
+    globalRemaining,
+    perIpMax: rule.perIpMax,
+    globalMax: rule.globalMax,
+    note:
+      ipRemaining <= 0
+        ? 'ip-exhausted'
+        : globalRemaining <= 0
+          ? 'global-exhausted'
+          : 'admit',
+  });
+
   if (ipRemaining <= 0) {
     res.status(429).json({
       success: false,
@@ -116,7 +227,6 @@ export function modelQuotaPeek(
     return;
   }
 
-  const globalRemaining = getRemaining(`global:${model}`, rule.globalMax);
   if (globalRemaining <= 0) {
     res.status(429).json({
       success: false,
@@ -145,14 +255,22 @@ export function modelQuotaConsume(
 ): void {
   const model = getRequestedModel(req);
   if (!model) {
+    debugLog('consume', {
+      ip: req.ip ?? 'unknown',
+      xff: req.headers['x-forwarded-for'],
+      model: '<missing>',
+      note: 'no-model-skip',
+    });
     next();
     return;
   }
 
   const rule = getModelLimitRule(model);
   const ip = req.ip ?? 'unknown';
+  const ipKey = `ip:${ip}:${model}`;
+  const globalKey = `global:${model}`;
 
-  const ipResult = consume(`ip:${ip}:${model}`, rule.perIpMax, rule.windowMs);
+  const ipResult = consume(ipKey, rule.perIpMax, rule.windowMs);
   if (!ipResult.ok) {
     // Defensive: modelQuotaPeek should have caught this at the start of
     // the chain. A race is theoretically possible if two requests for
@@ -160,6 +278,17 @@ export function modelQuotaConsume(
     // both pass the peek; the consume phase is the last line of
     // defense. The user-facing code is the same as in the peek phase
     // so the message stays consistent.
+    debugLog('consume', {
+      ip,
+      xff: req.headers['x-forwarded-for'],
+      model,
+      ipKey,
+      globalKey,
+      ipRemaining: ipResult.remaining,
+      perIpMax: rule.perIpMax,
+      globalMax: rule.globalMax,
+      note: 'ip-reject-defensive',
+    });
     res.status(429).json({
       success: false,
       code: 'MODEL_QUOTA_EXCEEDED',
@@ -170,12 +299,20 @@ export function modelQuotaConsume(
     return;
   }
 
-  const globalResult = consume(
-    `global:${model}`,
-    rule.globalMax,
-    rule.windowMs,
-  );
+  const globalResult = consume(globalKey, rule.globalMax, rule.windowMs);
   if (!globalResult.ok) {
+    debugLog('consume', {
+      ip,
+      xff: req.headers['x-forwarded-for'],
+      model,
+      ipKey,
+      globalKey,
+      ipRemaining: ipResult.remaining,
+      globalRemaining: globalResult.remaining,
+      perIpMax: rule.perIpMax,
+      globalMax: rule.globalMax,
+      note: 'global-reject',
+    });
     res.status(429).json({
       success: false,
       code: 'QUOTA_EXCEEDED',
@@ -185,6 +322,19 @@ export function modelQuotaConsume(
     });
     return;
   }
+
+  debugLog('consume', {
+    ip,
+    xff: req.headers['x-forwarded-for'],
+    model,
+    ipKey,
+    globalKey,
+    ipRemaining: ipResult.remaining,
+    globalRemaining: globalResult.remaining,
+    perIpMax: rule.perIpMax,
+    globalMax: rule.globalMax,
+    note: 'admit',
+  });
 
   const quota: QuotaLocals = {
     model,
