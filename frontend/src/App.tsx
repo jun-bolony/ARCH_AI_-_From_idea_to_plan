@@ -14,15 +14,38 @@
 //   ChatPage's Container uses height: '100%' instead of 'height: 100vh'.
 //
 // Stage 13 (Final polish and adaptivity):
-//   - ChatPage is loaded via React.lazy inside a Suspense boundary whose
-//     fallback is LoadingSpinner (fullScreen variant).
+//   - Originally ChatPage was loaded via React.lazy inside a Suspense
+//     boundary whose fallback was LoadingSpinner (fullScreen variant).
+//
+// v0.15.4 (production-only React error #321 fix):
+//   - ChatPage is now imported STATICALLY. The lazy-loading variant
+//     produced a separate Vite chunk (ChatPage-<hash>.js), and in
+//     production behind the VPN proxy that chunk was served with a
+//     mismatched React instance: useState inside ChatPage threw
+//     "Invalid hook call" (minified as error #321) even though
+//     resolve.alias + resolve.dedupe + optimizeDeps were already in
+//     place. Local dev (single bundle, no proxy) never reproduced it.
+//   - Collapsing ChatPage into the main bundle removes the chunk
+//     boundary that the proxy could desynchronize. For a single-route
+//     SPA the code-splitting win was marginal (one page, mostly
+//     MUI + markdown vendor code shared with the shell anyway), so
+//     dropping lazy loading is the pragmatic production fix.
+//   - To restore lazy loading later, reintroduce React.lazy here AND
+//     make the proxy serve the HTML entry and all hashed assets
+//     atomically (no stale-chunk caching). Until then, keep the
+//     static import: it is the reason the app no longer crashes on
+//     load through the VPN.
+//   - LoadingSpinner, lazy and Suspense are intentionally not
+//     imported any more; they were only used by the Suspense
+//     fallback. If a future change reintroduces a Suspense boundary
+//     elsewhere, re-add them from 'react' and
+//     './components/common/LoadingSpinner'.
 //
 // Search highlight styles (new):
 //   - GlobalStyles now also provides the CSS for the <mark> elements
 //     emitted by the Search Session highlighters (see the constants
 //     section below). Both the rehype-based Markdown highlighter and
 //     the HighlightedText component rely on these styles.
-import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import {
   Box,
@@ -33,13 +56,10 @@ import {
 } from '@mui/material';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import GlobalNavBar from './components/common/GlobalNavBar';
-import LoadingSpinner from './components/common/LoadingSpinner';
 import WakeUpScreen from './components/common/WakeUpScreen';
+import ChatPage from './pages/ChatPage';
 import { useBackendHealth } from './hooks/useBackendHealth';
 import { globalScrollbarStyles } from './styles/scrollbar';
-
-// Stage 13: lazy-loaded page component.
-const ChatPage = lazy(() => import('./pages/ChatPage'));
 
 const theme = createTheme({
   palette: {
@@ -113,14 +133,10 @@ function AppShell() {
         }}
       >
         {isBackendReady ? (
-          <Suspense
-            fallback={<LoadingSpinner fullScreen label="Loading chat..." />}
-          >
-            <Routes>
-              <Route path="/" element={<ChatPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
+          <Routes>
+            <Route path="/" element={<ChatPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
         ) : (
           <WakeUpScreen elapsedSeconds={elapsedSeconds} />
         )}
