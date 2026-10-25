@@ -82,10 +82,24 @@
 // logging adds no behavior of its own: it never mutates state, never
 // changes control flow, and is fully removed from the hot path when
 // the flag is off.
+//
+// v0.15.3 (fix): the per-IP quota key now uses getClientIp(req)
+// instead of req.ip. The diagnostic logs showed that on the Render +
+// Cloudflare deployment, req.ip resolves to a Render-internal address
+// (10.x.x.x) that changes on every request, which made each request
+// land in a fresh per-IP bucket and defeated the per-IP quota layer.
+// getClientIp resolves the real client IP from the X-Forwarded-For
+// chain (see utils/clientIp.ts). The general limiters (burst /
+// sustained / daily / global) are still keyed on req.ip and will
+// continue to be bypassed until trust proxy is deepened in server.ts;
+// that fix is documented in the deployment notes but is deliberately
+// not part of this file to keep the change scoped to quota
+// enforcement.
 
 import type { Request, Response, NextFunction } from 'express';
 import { getModelLimitRule } from '../config/rateLimits';
 import { consume, getRemaining } from '../utils/quotaStore';
+import { getClientIp, isPrivateAddress } from '../utils/clientIp';
 
 // Shape of the value attached to res.locals.quota by the consume phase.
 // Read by chatController.ts to emit the SSE quota payload.
@@ -102,11 +116,16 @@ const DEBUG_QUOTA = process.env.DEBUG_QUOTA === 'true';
 // the four diagnostic questions above in a single grep:
 //
 //   - pid               : are two requests served by the same process?
-//   - ip / xff          : is req.ip stable across tabs, and does it
-//                         match the client IP rather than the Render
-//                         edge IP?
-//   - model             : which model the rule and the keys were
-//                         built for.
+//   - rawIp             : the unmodified req.ip, for comparison.
+//   - clientIp          : the resolved client IP that is used as the
+//                         per-IP quota key.
+//   - clientIpLooksPrivate : true when clientIp is still a private
+//                         address, which means XFF resolution did not
+//                         reach the real client and trust proxy is
+//                         still misconfigured.
+//   - xff               : the raw X-Forwarded-For header.
+//   - model             : which model the rule and the keys were built
+//                         for.
 //   - ipKey / globalKey : the exact store keys used by peek and
 //                         consume.
 //   - ipRemaining /
@@ -117,7 +136,9 @@ const DEBUG_QUOTA = process.env.DEBUG_QUOTA === 'true';
 function debugLog(
   phase: 'peek' | 'consume',
   data: {
-    ip: string;
+    rawIp: string | undefined;
+    clientIp: string;
+    clientIpLooksPrivate: boolean;
     xff: string | string[] | undefined;
     model: string;
     ipKey?: string;
@@ -173,10 +194,17 @@ export function modelQuotaPeek(
   res: Response,
   next: NextFunction,
 ): void {
+  // Resolve the stable client IP once and use it both for the quota
+  // key and for the diagnostic log.
+  const clientIp = getClientIp(req);
+  const clientIpLooksPrivate = isPrivateAddress(clientIp);
   const model = getRequestedModel(req);
+
   if (!model) {
     debugLog('peek', {
-      ip: req.ip ?? 'unknown',
+      rawIp: req.ip,
+      clientIp,
+      clientIpLooksPrivate,
       xff: req.headers['x-forwarded-for'],
       model: '<missing>',
       note: 'no-model-skip',
@@ -186,8 +214,7 @@ export function modelQuotaPeek(
   }
 
   const rule = getModelLimitRule(model);
-  const ip = req.ip ?? 'unknown';
-  const ipKey = `ip:${ip}:${model}`;
+  const ipKey = `ip:${clientIp}:${model}`;
   const globalKey = `global:${model}`;
 
   // Both counters are read up front so that a single diagnostic line
@@ -199,7 +226,9 @@ export function modelQuotaPeek(
   const globalRemaining = getRemaining(globalKey, rule.globalMax);
 
   debugLog('peek', {
-    ip,
+    rawIp: req.ip,
+    clientIp,
+    clientIpLooksPrivate,
     xff: req.headers['x-forwarded-for'],
     model,
     ipKey,
@@ -253,10 +282,15 @@ export function modelQuotaConsume(
   res: Response,
   next: NextFunction,
 ): void {
+  const clientIp = getClientIp(req);
+  const clientIpLooksPrivate = isPrivateAddress(clientIp);
   const model = getRequestedModel(req);
+
   if (!model) {
     debugLog('consume', {
-      ip: req.ip ?? 'unknown',
+      rawIp: req.ip,
+      clientIp,
+      clientIpLooksPrivate,
       xff: req.headers['x-forwarded-for'],
       model: '<missing>',
       note: 'no-model-skip',
@@ -266,8 +300,7 @@ export function modelQuotaConsume(
   }
 
   const rule = getModelLimitRule(model);
-  const ip = req.ip ?? 'unknown';
-  const ipKey = `ip:${ip}:${model}`;
+  const ipKey = `ip:${clientIp}:${model}`;
   const globalKey = `global:${model}`;
 
   const ipResult = consume(ipKey, rule.perIpMax, rule.windowMs);
@@ -279,7 +312,9 @@ export function modelQuotaConsume(
     // defense. The user-facing code is the same as in the peek phase
     // so the message stays consistent.
     debugLog('consume', {
-      ip,
+      rawIp: req.ip,
+      clientIp,
+      clientIpLooksPrivate,
       xff: req.headers['x-forwarded-for'],
       model,
       ipKey,
@@ -302,7 +337,9 @@ export function modelQuotaConsume(
   const globalResult = consume(globalKey, rule.globalMax, rule.windowMs);
   if (!globalResult.ok) {
     debugLog('consume', {
-      ip,
+      rawIp: req.ip,
+      clientIp,
+      clientIpLooksPrivate,
       xff: req.headers['x-forwarded-for'],
       model,
       ipKey,
@@ -324,7 +361,9 @@ export function modelQuotaConsume(
   }
 
   debugLog('consume', {
-    ip,
+    rawIp: req.ip,
+    clientIp,
+    clientIpLooksPrivate,
     xff: req.headers['x-forwarded-for'],
     model,
     ipKey,
