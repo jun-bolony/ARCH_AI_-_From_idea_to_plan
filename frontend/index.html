@@ -4,6 +4,23 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      v0.15.4: opt the page out of automatic translation.
+
+      Browser translators (Google Translate, Microsoft Translator) and
+      some password managers replace or move text nodes that are owned
+      by React. On unmount React then calls removeChild on a node that
+      the extension has already detached, and react-dom throws
+      "Failed to execute 'removeChild' on 'Node': The node to be
+      removed is not a child of this node." The throw does not affect
+      app logic, but it pollutes the console and can break the layout
+      with leftover error UI. Opting out of translation entirely
+      removes the most common trigger.
+
+      The defensive removeChild patch in src/main.tsx is the second
+      line of defense for users who run other DOM-mutating extensions.
+    -->
+    <meta name="google" content="notranslate" />
     <title>frontend</title>
   </head>
   <body>

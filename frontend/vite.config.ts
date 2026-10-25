@@ -3,6 +3,24 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
+  // v0.15.4: force a single React instance across the entire bundle.
+  //
+  // Vite can pull in two copies of React when a transitive dependency
+  // declares react as a peerDependency and does not resolve it to the
+  // same version as the app. When that happens, react-dom and the
+  // app's own components (e.g. ChatPage) end up referencing different
+  // React instances, and every hook call in the component that landed
+  // on the "wrong" instance throws "Invalid hook call" (minified in
+  // production as React error #321). Deduplicating react and
+  // react-dom guarantees that every import resolves to the same
+  // module, which removes the class of errors entirely.
+  //
+  // This must stay in sync with the react / react-dom versions
+  // declared in package.json: dedupe only resolves the resolution
+  // target, it does not unify mismatched major versions.
+  resolve: {
+    dedupe: ['react', 'react-dom'],
+  },
   server: {
     proxy: {
       '/api': {
