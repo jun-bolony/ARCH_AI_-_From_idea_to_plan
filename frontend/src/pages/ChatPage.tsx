@@ -157,9 +157,9 @@
 //   - The collapsed IdeaCard header shows a colored "N matches" badge
 //     when it contains hidden matches. The card itself is NOT opened
 //     by typing a query.
-//   - The old "No messages match your search" placeholder is gone:
-//     the search no longer hides messages. A placeholder is still
-//     shown when the FilterSidebar hides every message.
+//   - The old "No messages match your search" placeholder is gone: the
+//     search no longer hides messages. A placeholder is still shown
+//     when the FilterSidebar hides every message.
 //   - The filter header icon is disabled while the session is empty.
 //
 // Search effect ordering (fix for the "Cannot access 'visibleRows'
@@ -192,6 +192,19 @@
 //     value. The initial value must be the first static Groq model so
 //     it matches the backend's DEFAULT_MODEL regardless of any dynamic
 //     registry state.
+//
+// v0.15.2 (quota sync on early abort):
+//   - The backend now emits the SSE quota payload as the FIRST event,
+//     so under normal conditions the badge updates as soon as the
+//     request is accepted (see chatController.ts).
+//   - runStreamToMessage tracks a per-request quotaReceived flag. If
+//     no quota payload ever arrives (abort before the first chunk,
+//     network error, JSON error response before SSE starts), the
+//     finally block calls refreshQuota() from useQuotaStatus, which
+//     re-issues GET /api/quota and resynchronizes the badge with the
+//     authoritative server-side counter.
+//   - This fallback fires only when SSE never delivered quota for the
+//     request, so successful streams do not pay an extra round-trip.
 import {
   useCallback,
   useEffect,
@@ -385,7 +398,12 @@ function ChatPage() {
 
   // --- End search session state -----------------------------------------
 
-  const { quota, applyStreamQuota } = useQuotaStatus();
+  // v0.15.2: refresh is now consumed by runStreamToMessage as a
+  // fallback when SSE never delivered a quota payload for a request
+  // (early abort, network error, JSON error response before SSE
+  // starts). The hook already exposed refresh(); we only destructure
+  // it under a descriptive local name to keep the call sites readable.
+  const { quota, refresh: refreshQuota, applyStreamQuota } = useQuotaStatus();
 
   // v0.15.1: dynamic OpenRouter free-model whitelist.
   //
@@ -781,6 +799,19 @@ function ChatPage() {
       const usageHolder: { usage: TokenUsage | undefined } = {
         usage: undefined,
       };
+      // v0.15.2: per-request flag tracking whether at least one SSE
+      // quota payload was received. The backend now emits the quota
+      // snapshot as the FIRST event, so under normal conditions this
+      // becomes true before the first content chunk arrives. If the
+      // stream is aborted (Stop button) or fails before any event is
+      // delivered, quotaReceived stays false and the finally block
+      // re-issues GET /api/quota through refreshQuota(), so the badge
+      // reflects the server-side truth even when SSE never delivered
+      // it. The flag is scoped to this invocation (per request), so
+      // compare-mode pairs track their quota independently: a stream
+      // that received quota does not trigger a fallback refresh, and
+      // a stream that did not does not block its sibling.
+      let quotaReceived = false;
 
       try {
         await streamChat({
@@ -800,6 +831,7 @@ function ChatPage() {
             usageHolder.usage = usage;
           },
           onQuota: (payload: QuotaPayload) => {
+            quotaReceived = true;
             applyStreamQuota(payload);
           },
           onError: (message) => {
@@ -831,9 +863,24 @@ function ChatPage() {
             (m) => !(m.id === targetId && m.content.length === 0),
           );
         });
+
+        // v0.15.2: fallback quota sync. If the stream did not deliver
+        // any quota payload (early abort, network failure, JSON error
+        // before SSE, or a pre-0.15.2 backend that only emitted quota
+        // before [DONE] but the stream failed before reaching it),
+        // pull the authoritative snapshot. This is silent and matches
+        // what a page reload would show. The call is skipped for
+        // successful streams that already received quota as the first
+        // SSE event, so no extra round-trip is paid in the common
+        // case. In compare mode both halves run independently: if
+        // neither delivered quota, two refreshes fire (idempotent,
+        // same final value), which is acceptable.
+        if (!quotaReceived) {
+          refreshQuota();
+        }
       }
     },
-    [applyStreamQuota],
+    [applyStreamQuota, refreshQuota],
   );
 
   const handleSend = useCallback(

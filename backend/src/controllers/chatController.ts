@@ -30,6 +30,32 @@ export const chat = asyncHandler(async (req: Request, res: Response) => {
   });
 
   try {
+    // v0.15.2: emit the post-consume per-IP quota snapshot as the
+    // FIRST SSE event, immediately after the headers are flushed.
+    //
+    // modelQuotaConsume runs in the middleware chain and decrements
+    // the counter for the requested model before this handler is
+    // invoked, so res.locals.quota already reflects the final
+    // (post-charge) state at this point.
+    //
+    // Previously this payload was emitted only immediately before the
+    // terminal [DONE] marker. That was invisible to the client in the
+    // "abort between request and first content chunk" case: the
+    // backend had already charged the quota, but the SSE stream never
+    // reached [DONE], so the badge kept showing the stale pre-charge
+    // count until the next manual refresh. Emitting it up front makes
+    // the badge update as soon as the request is accepted, matching
+    // the server-side truth even if the stream is aborted before any
+    // content is delivered.
+    //
+    // The payload is optional and additive: clients that do not
+    // understand the quota field simply ignore it, so the SSE
+    // contract stays backward-compatible.
+    const initialQuota = res.locals.quota as QuotaLocals | undefined;
+    if (initialQuota) {
+      res.write(`data: ${JSON.stringify({ quota: initialQuota })}\n\n`);
+    }
+
     for await (const chunk of streamChatCompletion(
       messages,
       model,
@@ -51,17 +77,14 @@ export const chat = asyncHandler(async (req: Request, res: Response) => {
     }
 
     if (!clientDisconnected && !res.writableEnded) {
-      // v0.13.0: forward the post-consume per-IP quota snapshot for
-      // the requested model (set by modelQuotaLimiter). The payload is
-      // emitted immediately before [DONE] so the UI can update the
-      // quota badge without a separate GET /api/quota round-trip.
-      // Clients that do not understand the field simply ignore it, so
-      // the SSE contract remains backward-compatible.
-      const quota = res.locals.quota as QuotaLocals | undefined;
-      if (quota) {
-        res.write(`data: ${JSON.stringify({ quota })}\n\n`);
-      }
-
+      // v0.15.2: the per-IP quota snapshot used to be emitted here,
+      // just before [DONE]. It has been moved to the first event
+      // (above) so clients that abort between the request and the
+      // first chunk still see the updated remaining count. Keeping a
+      // duplicate emit here would fire onQuota twice per request on
+      // the client, so it has been removed. The SSE wire format is
+      // unchanged: data: {"quota": ...} remains an optional payload
+      // that older clients ignore.
       res.write('data: [DONE]\n\n');
       res.end();
     }
