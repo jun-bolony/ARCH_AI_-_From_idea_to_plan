@@ -21,6 +21,12 @@
 // `npm run build`. The fix is the minimal one: use the value where it
 // was always intended to be used, instead of removing the prop or
 // silencing the compiler.
+//
+// v0.17.4: the Popover opens diagonally down-right from the chip
+// (anchorOrigin: bottom-right, transformOrigin: top-left), so it never
+// covers its parent Chip. MUI auto-flips the popover if the chosen
+// diagonal would overflow the viewport. This matches the diagonal
+// positioning used by the model Selects and ExportMenu.
 
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -108,7 +114,7 @@ export default function ModelQuotaBadge({
         open={open}
         anchorEl={anchorEl}
         onClose={handleClose}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'left' }}
       >
         <Box sx={{ p: 2, minWidth: 280 }}>

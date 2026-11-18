@@ -6,11 +6,12 @@
 // This module owns the visual structure of a single message row and of
 // a compare pair row, but it does not own any application state beyond
 // the ephemeral inline editor state for user messages. All other state
-// (expandedIds, search query, toggle handler, delete handler, copy
-// handler, selection mode flag, per-message selected flag, selection
-// toggle handler, per-message export trigger, diff mode flag, diff mode
-// toggle handler, feedback handler, per-message search force-expanded
-// flag and per-message match count) is passed in as props by ChatPage.
+// (expandedIds, horizontalExpandedIds, search query, toggle handler, delete
+// handler, copy handler, selection mode flag, per-message selected flag,
+// selection toggle handler, per-message export trigger, diff mode flag,
+// diff mode toggle handler, feedback handler, per-message search
+// force-expanded flag and per-message match count) is passed in as props
+// by ChatPage.
 //
 // The wrapper Box with "flexShrink: 0" is part of each row so the
 // single-scroll feed contract continues to hold.
@@ -22,33 +23,40 @@
 // Stage 13 (Final polish and adaptivity): all three exported components
 // are wrapped in React.memo.
 //
-// Regenerate / retry / edit: see the previous version of this file for
-// the full contract; behaviour is unchanged.
+// Regenerate / retry / edit: behaviour is unchanged.
 //
-// Search integration (new):
+// Search integration:
 //   - `query` is forwarded to MarkdownContent / HighlightedText so
 //     matches are highlighted in place.
-//   - `forceExpanded` (a per-side boolean, computed by ChatPage from
-//     searchForceExpandedId) tells IdeaCard to expand independently of
-//     the user's own expandedIds state.
-//   - `matchCount` (a per-side number, computed by ChatPage from the
-//     DOM mark distribution) drives the badge rendered on the collapsed
-//     IdeaCard header.
-//   - The old `isSearching` prop is gone: the search no longer forces
-//     every card to expand. Only the search navigator (prev/next)
-//     drives per-card expansion, one card at a time.
+//   - `forceExpanded` tells IdeaCard to expand independently of the
+//     user's own expandedIds state.
+//   - `matchCount` drives the badge on a collapsed IdeaCard header.
 //
-// Copy buttons, navigation rail ids, and the rest of the row-level
-// behaviour are unchanged.
+// Card expansion modes:
+//   - `expandedIds` tracks vertical expansion.
+//   - `horizontalExpandedIds` tracks horizontal expansion.
+//   - The parent guarantees that a message id cannot exist in both sets.
+//   - Horizontal cards receive a wider parent constraint (up to 1000px).
 //
-// Delete button placement (update):
-//   - For user messages, Delete stays in the hover-revealed action row
-//     next to Copy request / Retry / Edit.
-//   - For assistant messages, Delete now lives in the always-visible
-//     footer below the response, next to Copy as Markdown and the
-//     per-message Export trigger. This groups all assistant-level
-//     actions on one line and removes the need for a hover-only
-//     destructive control on assistant responses.
+// Layout refinement:
+//   - Standalone structured plan cards are centered and capped at 430px
+//     in the default mode and 1000px in horizontal mode.
+//   - Compare plan cards align toward the shared column boundary on md+
+//     while remaining centered when the responsive layout stacks on xs.
+//   - Assistant model chips are centered within their corresponding content.
+//   - Assistant Markdown answers use exactly 80% of the available central
+//     content column and keep their text left-aligned.
+//   - MessageMetricsBar follows the corresponding assistant content width.
+//   - User-message bubbles keep their existing responsive width limits.
+//   - User-message action buttons (Copy / Retry / Edit / Delete) are
+//     rendered under the message body (normal document flow) and become
+//     visible on hover of the parent row.
+//
+// Assistant width ownership:
+//   - MessageSideContent applies separate width constraints to plan cards
+//     and Markdown answers, including compare and diff-mode plan cards.
+//   - ChatMessage fills its parent for assistant messages; user bubbles
+//     retain their own maxWidth rules.
 
 import { memo, useMemo, useState } from 'react';
 import {
@@ -66,7 +74,6 @@ import {
 import type { ChangeEvent, ReactNode } from 'react';
 import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
-import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined';
 import ChatMessage from './ChatMessage';
@@ -82,60 +89,38 @@ import { computePlanHighlights } from '../../utils/diffHighlights';
 import type { PlanHighlights } from '../../utils/diffHighlights';
 import type { MessageFeedback } from '../../types/chat';
 
+type CardExpansionMode = 'vertical' | 'horizontal';
+type ToggleCardHandler = (id: string, mode?: CardExpansionMode) => void;
+
 interface MessageSideContentProps {
   side: RenderedMessage;
-  // Search query (may be empty). Forwarded to MarkdownContent and
-  // HighlightedText for inline highlighting.
   query: string;
   expandedIds: Set<string>;
-  onToggleCard: (id: string) => void;
+  horizontalExpandedIds: Set<string>;
+  onToggleCard: ToggleCardHandler;
   onDelete: (id: string) => void;
-  // Copies the message to the system clipboard. The interpretation of
-  // the payload (plain text vs Markdown) is decided by the parent based
-  // on the message role.
   onCopy: (id: string) => void;
-  // Feedback: forwards a per-message rating change to ChatPage.
-  // Internal values are 'saved' (thumbs up), 'dismissed' (thumbs down)
-  // and undefined (no rating).
   onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
-  // Selection mode additions. When selectionMode is false, the checkbox
-  // is not rendered and the message content is not shifted.
   selectionMode: boolean;
   selected: boolean;
   onToggleSelected: (id: string) => void;
   onStartSelectionExport: (id: string) => void;
-  // Optional. When provided, and the parsed response is a "plan", the
-  // plan is rendered via DiffPlanCard (with inline highlighting) instead
-  // of IdeaCard.
   diffHighlights?: PlanHighlights;
-  // Whether this message has a paired counterpart in its turn.
   hasPair: boolean;
-  // Regenerate handler for assistant messages.
   onRegenerate: (assistantId: string) => void;
-  // Retry handler for orphaned user messages (no assistant reply).
   onRetryOrphanedUser: (userId: string) => void;
-  // Edit handler for user messages.
   onEditMessage: (userId: string, newText: string) => void;
-  // True while any stream is active in the session.
   anyStreaming: boolean;
-  // When true, the search navigator is currently targeting this message
-  // and wants the card forced open.
   forceExpanded: boolean;
-  // Number of search matches inside this message. Drives the badge on
-  // a collapsed IdeaCard.
   matchCount: number;
+  planAlignment?: 'center' | 'start' | 'end';
 }
 
-// Renders one side of a row. Dispatches on the parsed response kind:
-//   - "plan"   -> DiffPlanCard (when diffHighlights is set) or IdeaCard
-//   - "answer" -> ChatMessage with content replaced by parsed.text
-//   - else     -> ChatMessage with the raw message content
-// A model chip is rendered above the content for every assistant
-// message that carries a modelId.
 export const MessageSideContent = memo(function MessageSideContent({
   side,
   query,
   expandedIds,
+  horizontalExpandedIds,
   onToggleCard,
   onDelete,
   onCopy,
@@ -152,12 +137,12 @@ export const MessageSideContent = memo(function MessageSideContent({
   anyStreaming,
   forceExpanded,
   matchCount,
+  planAlignment = 'center',
 }: MessageSideContentProps): ReactNode {
   const { message, parsed } = side;
   const isUserMessage = message.role === 'user';
+  const isHorizontalExpanded = horizontalExpandedIds.has(message.id);
 
-  // Inline editor state. Purely local to this component: it is never
-  // persisted, never lifted, and reset on every entry into edit mode.
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState(message.content);
 
@@ -175,8 +160,6 @@ export const MessageSideContent = memo(function MessageSideContent({
     if (editValue.trim().length === 0) {
       return;
     }
-    // Exit edit mode synchronously so the UI does not flash the old
-    // content while the parent rebuilds the messages array.
     setIsEditing(false);
     onEditMessage(message.id, editValue);
   };
@@ -197,7 +180,6 @@ export const MessageSideContent = memo(function MessageSideContent({
 
   let content: ReactNode;
   if (isEditing && isUserMessage) {
-    // Inline editor replaces the message bubble.
     content = (
       <Box
         sx={{
@@ -268,8 +250,8 @@ export const MessageSideContent = memo(function MessageSideContent({
         <DiffPlanCard
           plan={parsed}
           highlights={diffHighlights}
-          expanded={isExpanded || forceExpanded}
-          onToggle={() => onToggleCard(message.id)}
+          expanded={isExpanded || isHorizontalExpanded || forceExpanded}
+          onToggle={() => onToggleCard(message.id, 'vertical')}
         />
       );
     } else {
@@ -277,15 +259,18 @@ export const MessageSideContent = memo(function MessageSideContent({
         <IdeaCard
           plan={parsed}
           expanded={isExpanded}
+          horizontalExpanded={isHorizontalExpanded}
           forceExpanded={forceExpanded}
           matchCount={matchCount}
           query={query}
           messageId={message.id}
-          onToggle={() => onToggleCard(message.id)}
+          onToggle={() => onToggleCard(message.id, 'vertical')}
+          onToggleHorizontal={() => onToggleCard(message.id, 'horizontal')}
         />
       );
     }
   } else if (parsed?.kind === 'answer') {
+    // Parent owns the width constraint; ChatMessage fills it.
     content = (
       <ChatMessage
         message={{ ...message, content: parsed.text }}
@@ -293,6 +278,7 @@ export const MessageSideContent = memo(function MessageSideContent({
       />
     );
   } else {
+    // Unparsed / fallback Markdown – same treatment as answers.
     content = <ChatMessage message={message} query={query} />;
   }
 
@@ -305,17 +291,8 @@ export const MessageSideContent = memo(function MessageSideContent({
   const showModelChip =
     message.role === 'assistant' && Boolean(message.modelId);
 
-  // Delete button placement: user messages keep Delete in the hover
-  // action row; assistant messages render it in the always-visible
-  // footer alongside Copy as Markdown and the per-message Export
-  // trigger.
   const showUserDeleteButton =
     isUserMessage && !message.isStreaming && !selectionMode && !isEditing;
-
-  const showAssistantDeleteButton =
-    message.role === 'assistant' &&
-    !message.isStreaming &&
-    !selectionMode;
 
   const showEditButton =
     isUserMessage &&
@@ -335,16 +312,43 @@ export const MessageSideContent = memo(function MessageSideContent({
     !selectionMode &&
     !isEditing;
 
-  const showAssistantFooter =
-    message.role === 'assistant' &&
-    !message.isStreaming &&
-    !selectionMode;
-
   const showActionRow =
     showUserDeleteButton ||
     showEditButton ||
     showRetryButton ||
     showCopyRequestButton;
+
+  const isPlanCard = parsed?.kind === 'plan';
+  const planAlignmentSx =
+    planAlignment === 'end'
+      ? {
+          ml: { xs: 'auto', md: 'auto' },
+          mr: { xs: 'auto', md: 0 },
+        }
+      : planAlignment === 'start'
+        ? {
+            ml: { xs: 'auto', md: 0 },
+            mr: { xs: 'auto', md: 'auto' },
+          }
+        : { mx: 'auto' };
+
+  const contentWidthSx =
+    message.role === 'assistant'
+      ? isPlanCard
+        ? {
+            width: '100%',
+            maxWidth: isHorizontalExpanded && !diffHighlights ? 1000 : 430,
+            transition: query.trim()
+              ? 'none'
+              : 'max-width 500ms ease',
+            ...planAlignmentSx,
+          }
+        : {
+            width: '80%',
+            mx: 'auto',
+            textAlign: 'left',
+          }
+      : undefined;
 
   return (
     <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
@@ -366,7 +370,14 @@ export const MessageSideContent = memo(function MessageSideContent({
         }}
       >
         {showModelChip ? (
-          <Box sx={{ mb: 0.5 }}>
+          <Box
+            sx={{
+              mb: 0.5,
+              display: 'flex',
+              justifyContent: 'center',
+              ...contentWidthSx,
+            }}
+          >
             <Chip
               size="small"
               variant="outlined"
@@ -375,72 +386,38 @@ export const MessageSideContent = memo(function MessageSideContent({
             />
           </Box>
         ) : null}
-        {content}
-        {showMetrics && metrics ? (
-          <MessageMetricsBar
-            metrics={metrics}
-            feedback={message.feedback}
-            onFeedback={(feedback) => onFeedback(message.id, feedback)}
-            onRegenerate={
-              message.role === 'assistant'
-                ? () => onRegenerate(message.id)
-                : undefined
-            }
-            canRegenerate={hasPair && !anyStreaming}
-          />
-        ) : null}
-        {showAssistantFooter ? (
+        <Box sx={contentWidthSx}>
+          {content}
+          {showMetrics && metrics ? (
+            <MessageMetricsBar
+              metrics={metrics}
+              feedback={message.feedback}
+              onFeedback={(feedback) => onFeedback(message.id, feedback)}
+              onRegenerate={
+                message.role === 'assistant'
+                  ? () => onRegenerate(message.id)
+                  : undefined
+              }
+              canRegenerate={hasPair && !anyStreaming}
+              onCopy={() => onCopy(message.id)}
+              onExport={() => onStartSelectionExport(message.id)}
+              onDelete={() => onDelete(message.id)}
+            />
+          ) : null}
+        </Box>
+
+        {/* User-message action buttons – rendered under the body */}
+        {showActionRow ? (
           <Box
+            className="msg-action-row"
             sx={{
               display: 'flex',
               justifyContent: 'flex-end',
               gap: 0.5,
               mt: 0.5,
-            }}
-          >
-            <Tooltip title="Copy as Markdown">
-              <IconButton
-                size="small"
-                onClick={() => onCopy(message.id)}
-                aria-label="Copy as Markdown"
-              >
-                <ContentCopyOutlinedIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
-            <Tooltip title="Export this message">
-              <IconButton
-                size="small"
-                onClick={() => onStartSelectionExport(message.id)}
-                aria-label="Export this message"
-              >
-                <DownloadOutlinedIcon fontSize="small" />
-              </IconButton>
-            </Tooltip>
-            {showAssistantDeleteButton ? (
-              <Tooltip title="Delete message">
-                <IconButton
-                  size="small"
-                  onClick={() => onDelete(message.id)}
-                  aria-label="Delete message"
-                >
-                  <DeleteOutlinedIcon fontSize="small" />
-                </IconButton>
-              </Tooltip>
-            ) : null}
-          </Box>
-        ) : null}
-        {showActionRow ? (
-          <Box
-            className="msg-action-row"
-            sx={{
-              position: 'absolute',
-              top: 0,
-              right: 0,
-              display: 'flex',
-              gap: 0.5,
               opacity: 0,
               transition: 'opacity 0.15s',
-              zIndex: 2,
+              color: 'text.secondary',
             }}
           >
             {showCopyRequestButton ? (
@@ -449,6 +426,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                   size="small"
                   onClick={() => onCopy(message.id)}
                   aria-label="Copy request"
+                  sx={{ color: 'inherit' }}
                 >
                   <ContentCopyOutlinedIcon fontSize="small" />
                 </IconButton>
@@ -468,6 +446,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                     onClick={() => onRetryOrphanedUser(message.id)}
                     disabled={anyStreaming}
                     aria-label="Generate response"
+                    sx={{ color: 'inherit' }}
                   >
                     <RefreshOutlinedIcon fontSize="small" />
                   </IconButton>
@@ -486,6 +465,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                     onClick={handleStartEdit}
                     disabled={anyStreaming}
                     aria-label="Edit message"
+                    sx={{ color: 'inherit' }}
                   >
                     <EditOutlinedIcon fontSize="small" />
                   </IconButton>
@@ -498,6 +478,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                   size="small"
                   onClick={() => onDelete(message.id)}
                   aria-label="Delete message"
+                  sx={{ color: 'inherit' }}
                 >
                   <DeleteOutlinedIcon fontSize="small" />
                 </IconButton>
@@ -514,7 +495,8 @@ interface SingleMessageRowProps {
   side: RenderedMessage;
   query: string;
   expandedIds: Set<string>;
-  onToggleCard: (id: string) => void;
+  horizontalExpandedIds: Set<string>;
+  onToggleCard: ToggleCardHandler;
   onDelete: (id: string) => void;
   onCopy: (id: string) => void;
   onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
@@ -531,12 +513,11 @@ interface SingleMessageRowProps {
   matchCount: number;
 }
 
-// Renders a row that contains exactly one message.
-// The outer Box carries the navigation-rail DOM id for this message.
 export const SingleMessageRow = memo(function SingleMessageRow({
   side,
   query,
   expandedIds,
+  horizontalExpandedIds,
   onToggleCard,
   onDelete,
   onCopy,
@@ -565,6 +546,7 @@ export const SingleMessageRow = memo(function SingleMessageRow({
         side={side}
         query={query}
         expandedIds={expandedIds}
+        horizontalExpandedIds={horizontalExpandedIds}
         onToggleCard={onToggleCard}
         onDelete={onDelete}
         onCopy={onCopy}
@@ -590,7 +572,8 @@ interface ComparePairRowProps {
   right: RenderedMessage;
   query: string;
   expandedIds: Set<string>;
-  onToggleCard: (id: string) => void;
+  horizontalExpandedIds: Set<string>;
+  onToggleCard: ToggleCardHandler;
   onDelete: (id: string) => void;
   onCopy: (id: string) => void;
   onFeedback: (id: string, feedback: MessageFeedback | undefined) => void;
@@ -613,12 +596,12 @@ interface ComparePairRowProps {
   rightMatchCount: number;
 }
 
-// Renders one compare pair.
 export const ComparePairRow = memo(function ComparePairRow({
   left,
   right,
   query,
   expandedIds,
+  horizontalExpandedIds,
   onToggleCard,
   onDelete,
   onCopy,
@@ -715,6 +698,7 @@ export const ComparePairRow = memo(function ComparePairRow({
             side={left}
             query={query}
             expandedIds={expandedIds}
+            horizontalExpandedIds={horizontalExpandedIds}
             onToggleCard={onToggleCard}
             onDelete={onDelete}
             onCopy={onCopy}
@@ -731,6 +715,7 @@ export const ComparePairRow = memo(function ComparePairRow({
             anyStreaming={anyStreaming}
             forceExpanded={leftForceExpanded}
             matchCount={leftMatchCount}
+            planAlignment="end"
           />
         }
         right={
@@ -738,6 +723,7 @@ export const ComparePairRow = memo(function ComparePairRow({
             side={right}
             query={query}
             expandedIds={expandedIds}
+            horizontalExpandedIds={horizontalExpandedIds}
             onToggleCard={onToggleCard}
             onDelete={onDelete}
             onCopy={onCopy}
@@ -754,6 +740,7 @@ export const ComparePairRow = memo(function ComparePairRow({
             anyStreaming={anyStreaming}
             forceExpanded={rightForceExpanded}
             matchCount={rightMatchCount}
+            planAlignment="start"
           />
         }
       />

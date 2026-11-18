@@ -14,9 +14,9 @@
 // unrelated state (search query, dialogs, snackbars) do not recompute
 // the rail.
 //
-// Positioning (updated):
-//   - The FIXED positioning is now owned by the parent (ChatPage) so
-//     that ChatNavRail can share a single fixed flex container with the
+// Positioning:
+//   - The FIXED positioning is owned by the parent (ChatPage) so that
+//     ChatNavRail can share a single fixed flex container with the
 //     SearchMatchBar. This keeps the two bars row-aligned while the
 //     parent handles the responsive display breakpoint, vertical
 //     centering and, when the group overflows the viewport, the shared
@@ -32,8 +32,8 @@
 // Tooltips open to the LEFT (placement="left"), toward the feed, so a
 // long request preview is not clipped by the viewport edge.
 //
-// Hover highlight for inactive markers (v0.15.2):
-//   - Inactive pill markers use the dim `divider` color by default.
+// Hover highlight for inactive markers:
+//   - Inactive pill markers use the #4C4C4C color by default.
 //     Hovering the 22x12 hit-box brightens the pill to `text.secondary`
 //     (rgba(255,255,255,0.7) in the dark theme), giving the user a clear
 //     "this row is clickable" affordance without competing visually
@@ -46,15 +46,35 @@
 //     no extra CSS.
 //   - The orphan warning icon is intentionally NOT affected: it is a
 //     warning glyph, already visually salient, not a "division".
+//
+// Windowing (v0.17.6):
+//   - When the parent detects more than WINDOW_SIZE anchors, it slices
+//     the full list before passing it here, and switches `showArrows`
+//     to true. The rail then renders a compact up/down arrow above and
+//     below the marker list.
+//   - Arrows are IconButtons: clickable when there are hidden anchors
+//     on their side (`hasHiddenAbove` / `hasHiddenBelow`), disabled
+//     otherwise. Each click asks the parent to slide the window by up
+//     to RAIL_SCROLL_STEP anchors.
+//   - The arrow row height (ARROW_BOX_SIZE = 22px) matches the
+//     corresponding row in SearchMatchBar so that both bars stay
+//     row-aligned in their shared fixed container.
 
 import { memo } from 'react';
 import type { ReactNode } from 'react';
-import { Box, Tooltip } from '@mui/material';
+import { Box, IconButton, Tooltip } from '@mui/material';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
+import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
+import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import type { NavAnchor } from '../../utils/chatNavigation';
 
+// Height of the arrow row. Must match the corresponding row height in
+// SearchMatchBar so the two bars stay row-aligned.
+const ARROW_BOX_SIZE = 22;
+
 interface ChatNavRailProps {
-  // The anchors to render, in feed order.
+  // The anchors to render, in feed order. When windowing is active
+  // this is already the sliced window, NOT the full anchor list.
   anchors: NavAnchor[];
   // The id of the currently active anchor, or null when no anchor is
   // in the active band.
@@ -65,6 +85,22 @@ interface ChatNavRailProps {
   // the rail is applicable; the responsive breakpoint is handled by
   // the parent's fixed container.
   visible?: boolean;
+  // Windowing (v0.17.6): true when the parent has sliced the anchor
+  // list because the total count exceeds the window size. When false,
+  // no arrow rows are rendered.
+  showArrows?: boolean;
+  // Whether there are anchors hidden above the current window. Drives
+  // the up arrow's enabled state.
+  hasHiddenAbove?: boolean;
+  // Whether there are anchors hidden below the current window. Drives
+  // the down arrow's enabled state.
+  hasHiddenBelow?: boolean;
+  // Called when the user clicks the up arrow. The parent is expected
+  // to slide the window up by up to RAIL_SCROLL_STEP anchors.
+  onScrollUp?: () => void;
+  // Called when the user clicks the down arrow. The parent is expected
+  // to slide the window down by up to RAIL_SCROLL_STEP anchors.
+  onScrollDown?: () => void;
 }
 
 const ChatNavRail = memo(function ChatNavRail({
@@ -72,10 +108,50 @@ const ChatNavRail = memo(function ChatNavRail({
   activeId,
   onNavigate,
   visible = true,
+  showArrows = false,
+  hasHiddenAbove = false,
+  hasHiddenBelow = false,
+  onScrollUp,
+  onScrollDown,
 }: ChatNavRailProps): ReactNode {
   if (!visible || anchors.length === 0) {
     return null;
   }
+
+  // Compact arrow control. Rendered as an IconButton so keyboard and
+  // screen-reader affordances come for free; `disabled` handles both
+  // the active/inactive visual state and the click suppression.
+  const renderArrow = (
+    direction: 'up' | 'down',
+    active: boolean,
+    onClick: (() => void) | undefined,
+  ): ReactNode => {
+    const Icon =
+      direction === 'up' ? KeyboardArrowUpIcon : KeyboardArrowDownIcon;
+    const label =
+      direction === 'up' ? 'Show earlier turns' : 'Show later turns';
+    return (
+      <IconButton
+        size="small"
+        disabled={!active}
+        onClick={onClick}
+        aria-label={label}
+        sx={{
+          width: ARROW_BOX_SIZE,
+          height: ARROW_BOX_SIZE,
+          minWidth: ARROW_BOX_SIZE,
+          minHeight: ARROW_BOX_SIZE,
+          p: 0,
+          color: active ? 'text.secondary' : 'text.disabled',
+          '&:hover': {
+            bgcolor: active ? 'action.hover' : 'transparent',
+          },
+        }}
+      >
+        <Icon sx={{ fontSize: 18 }} />
+      </IconButton>
+    );
+  };
 
   return (
     <Box
@@ -85,9 +161,10 @@ const ChatNavRail = memo(function ChatNavRail({
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'flex-end',
-        gap: '4px',
+        gap: '8px',
       }}
     >
+      {showArrows && renderArrow('up', hasHiddenAbove, onScrollUp)}
       {anchors.map((anchor) => {
         const isActive = anchor.id === activeId;
         const isOrphan = anchor.kind === 'orphanedAnswer';
@@ -134,11 +211,6 @@ const ChatNavRail = memo(function ChatNavRail({
                 outline: 'none',
                 '&:hover': {
                   bgcolor: 'action.hover',
-                  // Brighten the inactive pill marker on hover. The
-                  // active marker stays `primary.main` (no-op here);
-                  // the hover only affects the dim `divider` state.
-                  // Scoped to `.nav-rail-mark` so the orphan warning
-                  // icon is not affected.
                   '& .nav-rail-mark': {
                     bgcolor: isActive ? 'primary.main' : 'text.secondary',
                   },
@@ -165,7 +237,7 @@ const ChatNavRail = memo(function ChatNavRail({
                     height: 3,
                     mr: 0.25,
                     borderRadius: 2,
-                    bgcolor: isActive ? 'primary.main' : 'divider',
+                    bgcolor: isActive ? 'primary.main' : '#4C4C4C',
                     transition: 'all 120ms ease',
                   }}
                 />
@@ -174,6 +246,7 @@ const ChatNavRail = memo(function ChatNavRail({
           </Tooltip>
         );
       })}
+      {showArrows && renderArrow('down', hasHiddenBelow, onScrollDown)}
     </Box>
   );
 });

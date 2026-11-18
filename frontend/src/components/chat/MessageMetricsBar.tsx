@@ -26,8 +26,24 @@
 // 'dismissed' is the thumbs-down state. Clicking an already-active
 // button clears the rating (onFeedback(undefined)), matching the
 // toggle behavior of the original implementation.
+//
+// Layout update (markers 1 & 2):
+//   - Thumbs up / down are grouped on the left.
+//   - Metrics (latency + tokens) are centered.
+//   - Action buttons (copy, regenerate, export, delete) are grouped
+//     on the right.
+//   - All action buttons share the same size and color as the
+//     regenerate button.
+//
+// v0.17.0:
+//   - Action buttons color changed to 'inherit' to match inactive
+//     thumbs up/down buttons.
+//   - Gap between action buttons reduced from 0.5 to 0.33.
 
 import { Box, IconButton, Tooltip, Typography } from '@mui/material';
+import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
+import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined';
 import ThumbDownOutlinedIcon from '@mui/icons-material/ThumbDownOutlined';
 import ThumbUpOutlinedIcon from '@mui/icons-material/ThumbUpOutlined';
@@ -44,6 +60,10 @@ interface MessageMetricsBarProps {
   // disabled (e.g. orphaned assistant with no paired user request).
   // When true or undefined, the button is enabled.
   canRegenerate?: boolean;
+  // Action triggers for copy, export and delete.
+  onCopy?: () => void;
+  onExport?: () => void;
+  onDelete?: () => void;
 }
 
 export default function MessageMetricsBar({
@@ -52,6 +72,9 @@ export default function MessageMetricsBar({
   onFeedback,
   onRegenerate,
   canRegenerate,
+  onCopy,
+  onExport,
+  onDelete,
 }: MessageMetricsBarProps) {
   // Clicking an active button clears the rating. Otherwise it sets the
   // corresponding state.
@@ -70,30 +93,23 @@ export default function MessageMetricsBar({
       sx={{
         display: 'flex',
         alignItems: 'center',
-        gap: 1,
         mt: 0.5,
         px: 1,
+        width: '100%',
         color: 'text.secondary',
         flexWrap: 'wrap',
       }}
     >
-      <Typography variant="caption">
-        {formatLatency(metrics.latencyMs)}
-      </Typography>
-
-      <Typography variant="caption" sx={{ opacity: 0.5 }}>
-        ·
-      </Typography>
-
-      <Tooltip
-        title={`Prompt: ${metrics.promptTokens} · Completion: ${metrics.completionTokens}`}
+      {/* Left side: Rating buttons */}
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          flex: 1,
+          gap: 0.5,
+          minWidth: 'max-content',
+        }}
       >
-        <Typography variant="caption">
-          {metrics.totalTokens.toLocaleString()} tokens
-        </Typography>
-      </Tooltip>
-
-      <Box sx={{ display: 'flex', alignItems: 'center', ml: 0.5 }}>
         <Tooltip title="Helpful">
           <IconButton
             size="small"
@@ -119,6 +135,58 @@ export default function MessageMetricsBar({
             <ThumbDownOutlinedIcon fontSize="small" />
           </IconButton>
         </Tooltip>
+      </Box>
+
+      {/* Center: Metrics */}
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1,
+          justifyContent: 'center',
+          flex: '0 0 auto',
+        }}
+      >
+        <Typography variant="caption">
+          {formatLatency(metrics.latencyMs)}
+        </Typography>
+
+        <Typography variant="caption" sx={{ opacity: 0.5 }}>
+          ·
+        </Typography>
+
+        <Tooltip
+          title={`Prompt: ${metrics.promptTokens} · Completion: ${metrics.completionTokens}`}
+        >
+          <Typography variant="caption">
+            {metrics.totalTokens.toLocaleString()} tokens
+          </Typography>
+        </Tooltip>
+      </Box>
+
+      {/* Right side: Action buttons */}
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          flex: 1,
+          justifyContent: 'flex-end',
+          gap: 0.33,
+          minWidth: 'max-content',
+        }}
+      >
+        {onCopy ? (
+          <Tooltip title="Copy as Markdown">
+            <IconButton
+              size="small"
+              onClick={onCopy}
+              aria-label="Copy as Markdown"
+              sx={{ color: 'inherit' }}
+            >
+              <ContentCopyOutlinedIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        ) : null}
 
         {onRegenerate ? (
           <Tooltip
@@ -138,10 +206,37 @@ export default function MessageMetricsBar({
                     ? 'Regenerate disabled: no matching request'
                     : 'Regenerate response'
                 }
+                sx={{ color: 'inherit' }}
               >
                 <RefreshOutlinedIcon fontSize="small" />
               </IconButton>
             </span>
+          </Tooltip>
+        ) : null}
+
+        {onExport ? (
+          <Tooltip title="Export this message">
+            <IconButton
+              size="small"
+              onClick={onExport}
+              aria-label="Export this message"
+              sx={{ color: 'inherit' }}
+            >
+              <DownloadOutlinedIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        ) : null}
+
+        {onDelete ? (
+          <Tooltip title="Delete message">
+            <IconButton
+              size="small"
+              onClick={onDelete}
+              aria-label="Delete message"
+              sx={{ color: 'inherit' }}
+            >
+              <DeleteOutlinedIcon fontSize="small" />
+            </IconButton>
           </Tooltip>
         ) : null}
       </Box>

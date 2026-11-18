@@ -19,21 +19,23 @@
 
 import { useEffect, useState } from 'react';
 import {
-  Alert,
   Button,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   FormControl,
+  IconButton,
   InputLabel,
   MenuItem,
   Select,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import {
   DEFAULT_TEMPLATE_ID,
@@ -105,52 +107,132 @@ function SystemPromptViewer({
       fullWidth
       maxWidth="md"
       aria-labelledby="system-prompt-dialog-title"
-      aria-describedby="system-prompt-dialog-description"
+      sx={{
+        '& .MuiDialog-paper': {
+          display: 'flex',
+          flexDirection: 'column',
+          height: 'min(640px, calc(100dvh - 64px))',
+          maxHeight: 'calc(100dvh - 64px)',
+          minHeight: 0,
+          boxSizing: 'border-box',
+          overflow: 'hidden',
+        },
+      }}
     >
-      <DialogTitle id="system-prompt-dialog-title">System Prompt</DialogTitle>
+      <DialogTitle
+        id="system-prompt-dialog-title"
+        sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}
+      >
+        System Prompt
+        <Tooltip
+          title={
+            'The system prompt is sent at the beginning of every request. ' +
+            'Pick a template or edit the text directly, then click Apply. ' +
+            'Settings are stored only in this browser.'
+          }
+          placement="right"
+          arrow
+        >
+          <IconButton
+            size="small"
+            color="info"
+            aria-label="System prompt information"
+          >
+            <InfoOutlinedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      </DialogTitle>
       <DialogContent
         dividers
-        sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 2 }}
+        sx={{
+          display: 'flex',
+          flex: '1 1 0',
+          flexDirection: 'column',
+          gap: 2,
+          minHeight: 0,
+          boxSizing: 'border-box',
+          overflow: 'hidden',
+          pt: 2,
+          pb: 2,
+        }}
       >
-        <Alert
-          id="system-prompt-dialog-description"
-          severity="info"
-          variant="outlined"
-          sx={{ py: 0.25 }}
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          spacing={3}
+          sx={{
+            flexShrink: 0,
+            alignItems: { xs: 'stretch', sm: 'center' },
+          }}
         >
-          The system prompt is sent at the beginning of every request. Pick a
-          template or edit the text directly, then click Apply. Settings are
-          stored only in this browser.
-        </Alert>
-
-        <FormControl size="small" fullWidth>
-          <InputLabel id="prompt-template-select-label">Template</InputLabel>
-          <Select
-            labelId="prompt-template-select-label"
-            id="prompt-template-select"
-            value={draftTemplateId}
-            label="Template"
-            onChange={handleTemplateChange}
+          <FormControl
+            size="small"
+            sx={{
+              width: { xs: '100%', sm: '28%' },
+              minWidth: { sm: 220 },
+              flexShrink: 0,
+            }}
           >
-            {PROMPT_TEMPLATES.map((template) => (
-              <MenuItem key={template.id} value={template.id}>
-                {template.label}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
+            <InputLabel id="prompt-template-select-label">Template</InputLabel>
+            <Select
+              labelId="prompt-template-select-label"
+              id="prompt-template-select"
+              value={draftTemplateId}
+              label="Template"
+              onChange={handleTemplateChange}
+            >
+              {PROMPT_TEMPLATES.map((template) => (
+                <MenuItem key={template.id} value={template.id}>
+                  {template.label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
 
-        <Typography variant="caption" color="text.secondary">
-          {getTemplateById(draftTemplateId).description}
-        </Typography>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ flex: 1, textAlign: 'left' }}
+          >
+            {getTemplateById(draftTemplateId).description}
+          </Typography>
+        </Stack>
 
         <TextField
           value={draftPrompt}
           onChange={(event) => setDraftPrompt(event.target.value)}
           multiline
-          minRows={12}
-          maxRows={20}
+          minRows={10}
+          maxRows={18}
           fullWidth
+          sx={{
+            display: 'flex',
+            flex: '1 1 0',
+            flexDirection: 'column',
+            height: '100%',
+            minHeight: 0,
+            boxSizing: 'border-box',
+            overflow: 'hidden',
+            '& .MuiInputBase-root': {
+              alignItems: 'stretch',
+              flex: '1 1 0',
+              minHeight: 0,
+              height: '100%',
+              boxSizing: 'border-box',
+              overflow: 'hidden',
+            },
+            '& .MuiInputBase-inputMultiline': {
+              boxSizing: 'border-box',
+              flex: '1 1 auto',
+              height: '100% !important',
+              minHeight: '0 !important',
+              maxHeight: '100%',
+              overflowX: 'hidden !important',
+              overflowY: 'auto !important',
+            },
+            '& .MuiFormHelperText-root': {
+              flex: '0 0 auto',
+            },
+          }}
           slotProps={{
             htmlInput: { 'aria-label': 'System prompt' },
             input: {
@@ -175,6 +257,7 @@ function SystemPromptViewer({
           justifyContent: 'space-between',
           px: 3,
           py: 1.5,
+          flexShrink: 0,
           flexWrap: 'wrap',
           gap: 1,
         }}

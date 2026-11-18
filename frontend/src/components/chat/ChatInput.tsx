@@ -2,12 +2,17 @@
 //
 // Textarea with Enter-to-send and Shift+Enter-for-newline behavior.
 //
-// Stage 13 (Final polish and adaptivity):
-//   - The send control adapts to the viewport. On xs screens it is a
-//     compact icon-only IconButton (thumb-friendly, saves horizontal
-//     space next to the textarea). On sm+ screens it is a full Button
-//     with the "Send" label so the primary action is unambiguous on
-//     desktop. Both variants share the same handler and disabled state.
+// v0.17.5 (unified send / streaming stop):
+//   - The send control is now always a single icon-only IconButton,
+//     matching the microphone button's size exactly. The dual
+//     (IconButton on xs / Button with "Send" label on sm+) layout was
+//     removed per UX request.
+//   - The streaming stop button (formerly in GlobalNavBar) now lives
+//     in the same slot, replacing the send button while a response is
+//     being generated. It uses the same icon (StopCircleOutlined) and
+//     the error color, and it is also icon-only.
+//   - Slot priority: Stop dictation -> Streaming Stop -> Mic -> Send.
+//     Dictation always wins; streaming stop wins over mic/send.
 //
 // Voice dictation:
 //   - A microphone button replaces the send control while the input
@@ -27,7 +32,6 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent } from 'react';
 import {
   Box,
-  Button,
   IconButton,
   TextField,
   Tooltip,
@@ -39,6 +43,14 @@ import { useSpeechRecognition } from '../../hooks/useSpeechRecognition';
 
 interface ChatInputProps {
   onSend: (text: string) => void;
+  // Called when the user presses the streaming stop control. The
+  // host is responsible for aborting the in-flight request(s); this
+  // component only reports the intent.
+  onStop: () => void;
+  // True while at least one assistant response is being streamed.
+  // Controls the slot swap (Stop replaces Send) and disables the
+  // microphone path.
+  isStreaming: boolean;
   disabled?: boolean;
   placeholder?: string;
   // Optional error channel. Used to surface speech recognition
@@ -49,6 +61,8 @@ interface ChatInputProps {
 
 function ChatInput({
   onSend,
+  onStop,
+  isStreaming,
   disabled = false,
   placeholder = 'Describe your project idea...',
   onError,
@@ -115,7 +129,7 @@ function ChatInput({
         : committed
       : pending;
 
-    if (!outgoing || disabled) {
+    if (!outgoing || disabled || isStreaming) {
       return;
     }
     if (isListening) {
@@ -148,18 +162,29 @@ function ChatInput({
     : value;
   const hasText =
     value.trim().length > 0 || interim.trim().length > 0;
-  const canSend = !disabled && hasText;
+  const canSend = !disabled && !isStreaming && hasText;
 
-  // The right-hand action slot dispatches between three controls:
+  // The right-hand action slot dispatches between four mutually
+  // exclusive controls, in priority order:
   //   1. Stop dictation  - while the microphone is live.
-  //   2. Mic             - when the field is empty, the input is
+  //   2. Streaming Stop  - while a response is being generated.
+  //   3. Mic             - when the field is empty, the input is
   //                        enabled, and speech recognition is
   //                        available.
-  //   3. Send            - otherwise (there is text, or speech is
-  //                        unavailable, or the input is disabled).
-  const showStop = isListening;
-  const showMic = !showStop && !hasText && isSupported && !disabled;
-  const showSend = !showStop && !showMic;
+  //   4. Send            - default fallback (there is text, or speech
+  //                        is unavailable, or the input is disabled).
+  // All four are the same default IconButton so they line up
+  // identically and share a visual weight with the TextField.
+  const showStopDictation = isListening;
+  const showStreamingStop = !showStopDictation && isStreaming;
+  const showMic =
+    !showStopDictation &&
+    !showStreamingStop &&
+    !hasText &&
+    isSupported &&
+    !disabled;
+  const showSend =
+    !showStopDictation && !showStreamingStop && !showMic;
 
   return (
     <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1 }}>
@@ -176,7 +201,7 @@ function ChatInput({
         variant="outlined"
       />
 
-      {showStop ? (
+      {showStopDictation ? (
         <Tooltip title="Stop dictation">
           <span>
             <IconButton
@@ -191,6 +216,21 @@ function ChatInput({
                   '50%': { opacity: 0.55 },
                 },
               }}
+            >
+              <StopCircleOutlinedIcon />
+            </IconButton>
+          </span>
+        </Tooltip>
+      ) : null}
+
+      {showStreamingStop ? (
+        <Tooltip title="Stop generating">
+          <span>
+            <IconButton
+              color="error"
+              onClick={onStop}
+              aria-label="Stop generating response"
+              sx={{ mb: 0.5 }}
             >
               <StopCircleOutlinedIcon />
             </IconButton>
@@ -214,33 +254,19 @@ function ChatInput({
       ) : null}
 
       {showSend ? (
-        <>
-          {/* Mobile (xs): compact icon-only send control. */}
-          <IconButton
-            color="primary"
-            onClick={handleSend}
-            disabled={!canSend}
-            aria-label="Send message"
-            sx={{ mb: 0.5, display: { xs: 'inline-flex', sm: 'none' } }}
-          >
-            <SendIcon />
-          </IconButton>
-          {/* Desktop (sm+): labelled send button. */}
-          <Button
-            variant="contained"
-            color="primary"
-            onClick={handleSend}
-            disabled={!canSend}
-            startIcon={<SendIcon />}
-            sx={{
-              mb: 0.5,
-              display: { xs: 'none', sm: 'inline-flex' },
-              whiteSpace: 'nowrap',
-            }}
-          >
-            Send
-          </Button>
-        </>
+        <Tooltip title="Send message">
+          <span>
+            <IconButton
+              color="primary"
+              onClick={handleSend}
+              disabled={!canSend}
+              aria-label="Send message"
+              sx={{ mb: 0.5 }}
+            >
+              <SendIcon />
+            </IconButton>
+          </span>
+        </Tooltip>
       ) : null}
     </Box>
   );

@@ -54,6 +54,12 @@
 // Unlike export errors (which are logged and silenced), an import
 // error is a user-visible failure: the user must know that the file
 // they chose was not loaded.
+//
+// v0.17.4: the Menu opens diagonally down-right from the trigger
+// (anchorOrigin: bottom-right, transformOrigin: top-left), so it never
+// covers the trigger. The import items inherit the parent Menu
+// positioning; the separate ImportMenu component is intentionally
+// unchanged.
 
 import { useState } from 'react';
 import type { MouseEvent } from 'react';
@@ -283,7 +289,13 @@ export default function ExportMenu({
           </span>
         </Tooltip>
       )}
-      <Menu anchorEl={anchorEl} open={open} onClose={handleClose}>
+      <Menu
+        anchorEl={anchorEl}
+        open={open}
+        onClose={handleClose}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+      >
         <MenuItem onClick={exportSessionMarkdown}>
           <ListItemIcon>
             <DescriptionOutlinedIcon fontSize="small" />
