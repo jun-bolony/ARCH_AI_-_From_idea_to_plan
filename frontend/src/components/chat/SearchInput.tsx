@@ -71,7 +71,50 @@ function SearchInput({
             ),
           },
         }}
-        sx={{ minWidth: 200 }}
+        sx={{
+          width: hasQuery ? 210 : 36,
+          minWidth: 36,
+          flexShrink: 0,
+          transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+          '&:hover, &:focus-within': { width: 210 },
+          '& .MuiOutlinedInput-root': {
+            height: 34,
+            px: 0,
+            borderRadius: '4px',
+            color: '#f4f8fc',
+            backgroundColor: 'rgba(12, 34, 58, 0.2)',
+            transition: 'background-color 180ms ease',
+            '& fieldset': {
+              borderColor: 'rgba(169, 198, 226, 0.58)',
+            },
+            '&:hover fieldset': {
+              borderColor: 'rgba(199, 221, 241, 0.88)',
+            },
+            '&.Mui-focused fieldset': {
+              borderColor: '#a9d7fa',
+              borderWidth: '1px',
+            },
+          },
+          '& .MuiInputAdornment-root': {
+            mx: 1,
+            color: '#eef5fc',
+          },
+          '& .MuiInputBase-input': {
+            minWidth: 0,
+            py: 0.75,
+            pr: 1,
+            pl: 0,
+            opacity: hasQuery ? 1 : 0,
+            transition: 'opacity 150ms ease',
+          },
+          '&:hover .MuiInputBase-input, &:focus-within .MuiInputBase-input': {
+            opacity: 1,
+          },
+          '& .MuiInputBase-input::placeholder': {
+            color: 'rgba(229, 239, 249, 0.68)',
+            opacity: 1,
+          },
+        }}
       />
       {hasQuery ? (
         <>

@@ -23,6 +23,8 @@
 // Stage 13 (Final polish and adaptivity): all three exported components
 // are wrapped in React.memo.
 //
+// v0.18.2: assistant model chips use a dedicated translucent navy surface.
+//
 // Regenerate / retry / edit: behaviour is unchanged.
 //
 // Search integration:
@@ -383,26 +385,69 @@ export const MessageSideContent = memo(function MessageSideContent({
               variant="outlined"
               color="primary"
               label={getModelLabel(message.modelId)}
+              sx={{
+                color: '#dceeff',
+                backgroundColor: 'rgba(5, 32, 60, 0.78)',
+                borderColor: 'rgba(153, 195, 232, 0.62)',
+                boxShadow: 'none',
+                boxSizing: 'border-box',
+                '& .MuiChip-label': {
+                  px: 1,
+                },
+              }}
             />
           </Box>
         ) : null}
-        <Box sx={contentWidthSx}>
+        <Box
+          className={isUserMessage ? 'arch-user-message' : undefined}
+          sx={{
+            ...contentWidthSx,
+            ...(isUserMessage
+              ? {
+                  '& .MuiPaper-root': {
+                    background:
+                      'linear-gradient(108deg, #5bd1e5 0%, #82b6ed 52%, #98a7ed 100%)',
+                    backgroundImage:
+                      'linear-gradient(108deg, #5bd1e5 0%, #82b6ed 52%, #8493E8 100%)',
+                    color: '#08233c',
+                    border: '1px solid rgba(221, 244, 255, 0.56)',
+                    borderRadius: '12px',
+                    boxShadow: '0 6px 16px rgba(0, 12, 31, 0.12)',
+                  },
+                }
+              : {}),
+          }}
+        >
           {content}
           {showMetrics && metrics ? (
-            <MessageMetricsBar
-              metrics={metrics}
-              feedback={message.feedback}
-              onFeedback={(feedback) => onFeedback(message.id, feedback)}
-              onRegenerate={
-                message.role === 'assistant'
-                  ? () => onRegenerate(message.id)
+            <Box
+              className={isPlanCard ? 'arch-plan-metrics-bar' : undefined}
+              sx={
+                isPlanCard
+                  ? {
+                      minWidth: 0,
+                      '& :is(.MuiStack-root, .MuiBox-root):has(> .MuiIconButton-root:nth-of-type(4)) > .MuiIconButton-root:nth-of-type(n + 2)': {
+                        marginLeft: '-3px',
+                      },
+                    }
                   : undefined
               }
-              canRegenerate={hasPair && !anyStreaming}
-              onCopy={() => onCopy(message.id)}
-              onExport={() => onStartSelectionExport(message.id)}
-              onDelete={() => onDelete(message.id)}
-            />
+            >
+              <MessageMetricsBar
+                metrics={metrics}
+                feedback={message.feedback}
+                onFeedback={(feedback) => onFeedback(message.id, feedback)}
+                onRegenerate={
+                  message.role === 'assistant'
+                    ? () => onRegenerate(message.id)
+                    : undefined
+                }
+                canRegenerate={hasPair && !anyStreaming}
+                onCopy={() => onCopy(message.id)}
+                onExport={() => onStartSelectionExport(message.id)}
+                onDelete={() => onDelete(message.id)}
+              />
+            </Box>
           ) : null}
         </Box>
 

@@ -102,6 +102,14 @@
 //     mutation (rating, deleting, toggling a plan card, search query
 //     change, dialog open, ...) leaves the scroll position untouched.
 //
+// v0.18.2 (ARCH control-surface refinement):
+//   - Model selectors, quota badges and their option menu receive
+//     dedicated translucent dark-blue surfaces.
+//   - Clear History uses a wider expanded state so its full label remains
+//     visible without changing the compact icon-only state.
+//   - ChatInput receives the dark gradient and border without overriding
+//     its intrinsic height or internal TextField padding.
+//
 // Collapse-to-summary scroll (post-Stage 15 refinement):
 //   - When a card is collapsed while the Summary section is outside the
 //     feed's visible area, ChatPage smoothly scrolls the card's row back
@@ -2104,9 +2112,83 @@ function ChatPage({
   // the dropdown opens diagonally down-right and never covers the
   // Select trigger. MUI auto-flips the menu if the chosen diagonal
   // would overflow the viewport.
+  const modelSelectSurfaceSx = {
+    maxWidth: 290,
+    minWidth: 150,
+    width: '100%',
+    boxSizing: 'border-box',
+    '& .MuiInputLabel-root': {
+      color: 'rgba(226, 238, 250, 0.76)',
+    },
+    '& .MuiInputLabel-root.Mui-focused': {
+      color: '#b9dcf8',
+    },
+    '& .MuiOutlinedInput-root': {
+      color: '#f5f8fc',
+      background:
+        'linear-gradient(112deg, rgba(34, 61, 91, 0.88) 0%, rgba(9, 35, 65, 0.94) 100%)',
+      borderRadius: '8px',
+      boxShadow: 'none',
+      overflow: 'hidden',
+      '& .MuiOutlinedInput-notchedOutline': {
+        borderColor: 'rgba(151, 190, 226, 0.42)',
+      },
+      '&:hover .MuiOutlinedInput-notchedOutline': {
+        borderColor: 'rgba(191, 220, 244, 0.72)',
+      },
+      '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+        borderColor: '#91d9f2',
+        borderWidth: '1px',
+      },
+      '&.Mui-disabled': {
+        color: 'rgba(230, 239, 249, 0.48)',
+      },
+    },
+  };
+
+  const modelQuotaSurfaceSx = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    width: 'fit-content',
+    maxWidth: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
+    overflow: 'hidden',
+    border: '1px solid rgba(115, 190, 190, 0.44)',
+    borderRadius: '6px',
+    background:
+      'linear-gradient(110deg, rgba(5, 48, 65, 0.82) 0%, rgba(5, 39, 61, 0.9) 100%)',
+    boxShadow: 'none',
+  };
+
   const modelSelectMenuProps = {
     anchorOrigin: { vertical: 'bottom', horizontal: 'right' } as const,
     transformOrigin: { vertical: 'top', horizontal: 'left' } as const,
+    slotProps: {
+      paper: {
+        sx: {
+          mt: 0.5,
+          color: '#f5f8fc',
+          border: '1px solid rgba(151, 190, 226, 0.38)',
+          borderRadius: '8px',
+          background:
+            'linear-gradient(112deg, rgba(25, 49, 76, 0.98) 0%, rgba(5, 29, 55, 0.99) 100%)',
+          boxShadow: '0 8px 24px rgba(0, 10, 26, 0.42)',
+          '& .MuiMenuItem-root': {
+            color: '#edf5fc',
+          },
+          '& .MuiMenuItem-root:hover': {
+            backgroundColor: 'rgba(142, 189, 231, 0.14)',
+          },
+          '& .MuiMenuItem-root.Mui-selected': {
+            backgroundColor: 'rgba(111, 166, 217, 0.24)',
+          },
+          '& .MuiMenuItem-root.Mui-selected:hover': {
+            backgroundColor: 'rgba(132, 185, 233, 0.3)',
+          },
+        },
+      },
+    },
   };
 
   return (
@@ -2191,7 +2273,7 @@ function ChatPage({
           }}
         >
           {/* Top of left sidebar */}
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 5, px: 2 }}>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, px: 2 }}>
             <SearchInput
               value={searchQuery}
               onChange={setSearchQuery}
@@ -2208,28 +2290,132 @@ function ChatPage({
                 alignItems: 'flex-start',
               }}
             >
-              <Button
-                size="small"
-                variant="outlined"
-                color="error"
-                startIcon={<DeleteOutlinedIcon />}
-                onClick={handleOpenClearDialog}
-                disabled={!canClearHistory}
+              <Box
+                sx={{
+                  width: 36,
+                  height: 34,
+                  overflow: 'hidden',
+                  borderRadius: '4px',
+                  transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+                  '&:hover, &:has(.sidebar-action-button:focus-visible)': { width: 164 },
+                  '& .sidebar-action-label': {
+                    display: 'inline-block',
+                    maxWidth: 0,
+                    opacity: 0,
+                    overflow: 'hidden',
+                    whiteSpace: 'nowrap',
+                    marginLeft: 0,
+                    transition: 'max-width 220ms ease, opacity 160ms ease, margin-left 180ms ease',
+                  },
+                  '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label': {
+                    maxWidth: 124,
+                    opacity: 1,
+                    marginLeft: '6px',
+                  },
+                }}
               >
-                Clear history
-              </Button>
-              {planIds.length > 0 ? (
                 <Button
+                  className="sidebar-action-button"
                   size="small"
                   variant="outlined"
-                  startIcon={
-                    allPlansExpanded ? <UnfoldLessIcon /> : <UnfoldMoreIcon />
-                  }
-                  onClick={handleToggleAll}
-                  disabled={isStreaming}
+                  color="error"
+                  startIcon={<DeleteOutlinedIcon />}
+                  onClick={handleOpenClearDialog}
+                  disabled={!canClearHistory}
+                  aria-label="Clear history"
+                  sx={{
+                    width: '100%',
+                    minWidth: 36,
+                    height: 34,
+                    px: 1,
+                    justifyContent: 'flex-start',
+                    borderColor: 'rgba(255, 111, 118, 0.72)',
+                    color: '#ff777e',
+                    backgroundColor: 'rgba(12, 34, 58, 0.2)',
+                    borderRadius: '4px',
+                    '&:hover': {
+                      borderColor: '#ff8b91',
+                      backgroundColor: 'rgba(255, 105, 115, 0.12)',
+                    },
+                    '&.Mui-disabled': {
+                      borderColor: 'rgba(255, 111, 118, 0.24)',
+                      color: 'rgba(255, 130, 138, 0.42)',
+                    },
+                    '& .MuiButton-startIcon': {
+                      ml: 0,
+                      mr: 0,
+                      flexShrink: 0,
+                    },
+                  }}
                 >
-                  {allPlansExpanded ? 'Collapse all' : 'Expand all'}
+                  <Box component="span" className="sidebar-action-label">
+                    Clear history
+                  </Box>
                 </Button>
+              </Box>
+              {planIds.length > 0 ? (
+                <Box
+                  sx={{
+                    width: 36,
+                    height: 34,
+                    overflow: 'hidden',
+                    borderRadius: '4px',
+                    transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+                    '&:hover, &:has(.sidebar-action-button:focus-visible)': { width: 138 },
+                    '& .sidebar-action-label': {
+                      display: 'inline-block',
+                      maxWidth: 0,
+                      opacity: 0,
+                      overflow: 'hidden',
+                      whiteSpace: 'nowrap',
+                      transition: 'max-width 220ms ease, opacity 160ms ease',
+                    },
+                    '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label': {
+                      maxWidth: 100,
+                      opacity: 1,
+                    },
+                  }}
+                >
+                  <Button
+                    className="sidebar-action-button"
+                    size="small"
+                    variant="outlined"
+                    startIcon={
+                      allPlansExpanded ? <UnfoldLessIcon /> : <UnfoldMoreIcon />
+                    }
+                    onClick={handleToggleAll}
+                    disabled={isStreaming}
+                    aria-label={allPlansExpanded ? 'Collapse all' : 'Expand all'}
+                    sx={{
+                      width: '100%',
+                      minWidth: 36,
+                      height: 34,
+                      px: 1,
+                      justifyContent: 'flex-start',
+                      borderColor: 'rgba(154, 190, 224, 0.72)',
+                      color: '#a9c8e8',
+                      backgroundColor: 'rgba(12, 34, 58, 0.2)',
+                      borderRadius: '4px',
+                      '&:hover': {
+                        borderColor: '#c0ddf8',
+                        backgroundColor: 'rgba(127, 180, 226, 0.12)',
+                      },
+                      '&.Mui-disabled': {
+                        borderColor: 'rgba(154, 190, 224, 0.24)',
+                        color: 'rgba(169, 200, 232, 0.42)',
+                      },
+                      '& .MuiButton-startIcon': {
+                        ml: 0,
+                        mr: 0,
+                        flexShrink: 0,
+                      },
+                    }}
+                  >
+                    <Box component="span" className="sidebar-action-label">
+                      {allPlansExpanded ? 'Collapse all' : 'Expand all'}
+                    </Box>
+                  </Button>
+                </Box>
               ) : null}
             </Box>
           </Box>
@@ -2251,26 +2437,31 @@ function ChatPage({
                     sx={{
                       display: 'flex',
                       justifyContent: 'flex-start',
-                      gap: 2,
+                      alignItems: 'center',
+                      gap: 1,
                       flexWrap: 'wrap',
                     }}
                   >
-                    <ModelQuotaBadge
-                      model={compareModelA}
-                      label={getModelLabel(compareModelA)}
-                      remaining={quota?.remaining[compareModelA] ?? null}
-                      limit={quota?.limits[compareModelA] ?? null}
-                      allQuotas={allQuotaEntries}
-                    />
-                    <ModelQuotaBadge
-                      model={compareModelB}
-                      label={getModelLabel(compareModelB)}
-                      remaining={quota?.remaining[compareModelB] ?? null}
-                      limit={quota?.limits[compareModelB] ?? null}
-                      allQuotas={allQuotaEntries}
-                    />
+                    <Box sx={modelQuotaSurfaceSx}>
+                      <ModelQuotaBadge
+                        model={compareModelA}
+                        label={getModelLabel(compareModelA)}
+                        remaining={quota?.remaining[compareModelA] ?? null}
+                        limit={quota?.limits[compareModelA] ?? null}
+                        allQuotas={allQuotaEntries}
+                      />
+                    </Box>
+                    <Box sx={modelQuotaSurfaceSx}>
+                      <ModelQuotaBadge
+                        model={compareModelB}
+                        label={getModelLabel(compareModelB)}
+                        remaining={quota?.remaining[compareModelB] ?? null}
+                        limit={quota?.limits[compareModelB] ?? null}
+                        allQuotas={allQuotaEntries}
+                      />
+                    </Box>
                   </Box>
-                  <FormControl size="small" sx={{ maxWidth: 290, minWidth: 150 }}>
+                  <FormControl size="small" sx={modelSelectSurfaceSx}>
                     <InputLabel id="compare-model-a-label">Model A</InputLabel>
                     <Select
                       labelId="compare-model-a-label"
@@ -2291,7 +2482,7 @@ function ChatPage({
                   </FormControl>
                   <FormControl
                     size="small"
-                    sx={{ maxWidth: 290, minWidth: 150, mt: 1 }}
+                    sx={{ ...modelSelectSurfaceSx, mt: 1 }}
                   >
                     <InputLabel id="compare-model-b-label">Model B</InputLabel>
                     <Select
@@ -2315,17 +2506,19 @@ function ChatPage({
               ) : (
                 <>
                   <Box sx={{ display: 'flex', justifyContent: 'flex-start' }}>
-                    <ModelQuotaBadge
-                      model={selectedModel}
-                      label={getModelLabel(selectedModel)}
-                      remaining={quota?.remaining[selectedModel] ?? null}
-                      limit={quota?.limits[selectedModel] ?? null}
-                      allQuotas={allQuotaEntries}
-                    />
+                    <Box sx={modelQuotaSurfaceSx}>
+                      <ModelQuotaBadge
+                        model={selectedModel}
+                        label={getModelLabel(selectedModel)}
+                        remaining={quota?.remaining[selectedModel] ?? null}
+                        limit={quota?.limits[selectedModel] ?? null}
+                        allQuotas={allQuotaEntries}
+                      />
+                    </Box>
                   </Box>
                   <FormControl
                     size="small"
-                    sx={{ maxWidth: 290, minWidth: 150, mt: 1 }}
+                    sx={{ ...modelSelectSurfaceSx, mt: 1 }}
                   >
                     <InputLabel id="model-select-label">Model</InputLabel>
                     <Select
@@ -2411,7 +2604,6 @@ function ChatPage({
               >
                 <Paper
                   elevation={0}
-                  variant="outlined"
                   sx={{
                     width: '100%',
                     flex: 1,
@@ -2419,7 +2611,10 @@ function ChatPage({
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 2,
-                    bgcolor: 'background.default',
+                    bgcolor: 'transparent',
+                    border: 'none',
+                    borderRadius: 0,
+                    boxShadow: 'none',
                     boxSizing: 'border-box',
                   }}
                 >
@@ -2602,13 +2797,43 @@ function ChatPage({
                     />
                   </Box>
                 ) : (
-                  <ChatInput
-                    onSend={handleSend}
-                    onStop={handleStopStreaming}
-                    isStreaming={isStreaming}
-                    disabled={isStreaming}
-                    onError={setErrorMessage}
-                  />
+                  <Box
+                    sx={{
+                      width: '100%',
+                      '& .MuiOutlinedInput-root': {
+                        borderRadius: '26px',
+                        color: '#f4f8fc',
+                        background:
+                          'linear-gradient(108deg, rgba(31, 55, 82, 0.98) 0%, rgba(15, 40, 68, 0.98) 52%, rgba(5, 31, 59, 0.99) 100%)',
+                        boxShadow: 'inset 0 1px 0 rgba(210, 230, 248, 0.06)',
+                        '& .MuiOutlinedInput-notchedOutline': {
+                          borderColor: 'rgba(164, 197, 227, 0.48)',
+                          borderRadius: '26px',
+                        },
+                        '&:hover .MuiOutlinedInput-notchedOutline': {
+                          borderColor: 'rgba(191, 220, 244, 0.72)',
+                        },
+                        '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+                          borderColor: '#91d9f2',
+                          borderWidth: '1px',
+                        },
+                      },
+                      '& .MuiInputAdornment-root': {
+                        color: '#9edcf4',
+                      },
+                      '& .MuiIconButton-root': {
+                        color: '#9edcf4',
+                      },
+                    }}
+                  >
+                    <ChatInput
+                      onSend={handleSend}
+                      onStop={handleStopStreaming}
+                      isStreaming={isStreaming}
+                      disabled={isStreaming}
+                      onError={setErrorMessage}
+                    />
+                  </Box>
                 )}
 
                 <Alert

@@ -15,8 +15,8 @@
 //
 // v0.15.4 (production-only React error #321 fix):
 //   - ChatPage is imported STATICALLY. The lazy-loading variant produced a
-//     separate Vite chunk (ChatPage-<hash>.js), and in production behind
-//     the VPN proxy that chunk was served with a mismatched React instance:
+//     separate Vite chunk (ChatPage-<hash>.js), and in production behind the
+//     VPN proxy that chunk was served with a mismatched React instance:
 //     useState inside ChatPage threw "Invalid hook call" (minified as
 //     error #321). Local dev (single bundle, no proxy) never reproduced it.
 //   - Collapsing ChatPage into the main bundle removes the chunk boundary
@@ -28,9 +28,8 @@
 //
 // v0.16.2 (chat state lifted into AppShell):
 //   - messages / isStreaming / promptSettings were lifted from ChatPage so
-//     that sessionStats can be computed once and rendered by
-//     GlobalNavBar's central SessionDashboard without prop-drilling
-//     through routes. ChatPage now receives them as props.
+//     that sessionStats can be computed once and rendered by GlobalNavBar's
+//     central SessionDashboard without prop-drilling through routes.
 //   - preferenceProfile is also derived here and passed down so both
 //     GlobalNavBar ("personalized" flag) and ChatPage (preferenceBlock)
 //     read the same source of truth.
@@ -51,6 +50,10 @@
 //   - The onStop prop is no longer passed to GlobalNavBar; the stop
 //     control now lives inside ChatInput and uses ChatPage's internal
 //     handler backed by the same abortControllerRef.
+//
+// v0.18.1 (ARCH visual refresh):
+//   - Adds the blue gradient canvas and a coordinated dark-blue palette.
+//   - Keeps all state ownership, persistence, routing and API contracts.
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import {
@@ -78,9 +81,43 @@ import { AVAILABLE_MODELS } from './types/chat';
 import type { UIMessage } from './types/chat';
 import type { PromptSettings } from './utils/promptStorage';
 
+const PAGE_GRADIENT =
+  'linear-gradient(112deg, #566C88 0%, #2B4769 27%, #05264F 49%, #05264F 74%, #000C19 100%)';
+
 const theme = createTheme({
   palette: {
     mode: 'dark',
+    primary: {
+      main: '#8fbce3',
+      light: '#b9dcf8',
+      dark: '#4e82b1',
+      contrastText: '#071d35',
+    },
+    background: {
+      default: '#05264f',
+      paper: '#27456b',
+    },
+    text: {
+      primary: '#f5f8fc',
+      secondary: 'rgba(230, 239, 249, 0.74)',
+      disabled: 'rgba(220, 232, 244, 0.38)',
+    },
+    divider: 'rgba(181, 204, 228, 0.28)',
+    error: {
+      main: '#ff777e',
+    },
+    warning: {
+      main: '#e5bd86',
+    },
+  },
+  components: {
+    MuiPaper: {
+      styleOverrides: {
+        root: {
+          backgroundImage: 'none',
+        },
+      },
+    },
   },
 });
 
@@ -96,6 +133,12 @@ const globalStyles = (
         },
         body: {
           overflow: 'hidden',
+          background: PAGE_GRADIENT,
+          backgroundAttachment: 'fixed',
+          color: '#f5f8fc',
+        },
+        '#root': {
+          background: 'transparent',
         },
       },
       {
@@ -262,6 +305,7 @@ function AppShell() {
         width: '100%',
         display: 'flex',
         flexDirection: 'column',
+        background: PAGE_GRADIENT,
       }}
     >
       <GlobalNavBar
@@ -291,6 +335,7 @@ function AppShell() {
           flexDirection: 'column',
           width: '100%',
           maxWidth: 'none',
+          background: 'transparent',
         }}
       >
         {isBackendReady ? (

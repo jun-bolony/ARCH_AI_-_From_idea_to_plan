@@ -81,7 +81,6 @@ import {
   TableRow,
   Tooltip,
   Typography,
-  useTheme,
 } from '@mui/material';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
@@ -284,7 +283,7 @@ const SummaryPlanSection = ({
 }: PlanSectionProps) => (
   <Box data-summary-id={messageId} sx={{ width: '100%' }}>
     <SectionHeader
-      icon={<ArticleOutlinedIcon fontSize="small" color="primary" />}
+      icon={<ArticleOutlinedIcon fontSize="small" sx={{ color: '#e28a98' }} />}
       title={
         <HighlightedText
           text={plan.labels.summary}
@@ -377,7 +376,7 @@ const DynamicPlanSection = ({
 }) => (
   <Box sx={{ width: '100%' }}>
     <SectionHeader
-      icon={<WidgetsOutlinedIcon fontSize="small" color="primary" />}
+      icon={<WidgetsOutlinedIcon fontSize="small" sx={{ color: '#e28a98' }} />}
       title={
         <HighlightedText
           text={section.title}
@@ -458,8 +457,7 @@ function IdeaCardComponent({
   forceExpanded = false,
   matchCount = 0,
 }: IdeaCardProps) {
-  const theme = useTheme();
-  const dividerColor = theme.palette.divider;
+  const dividerColor = 'rgba(181, 204, 228, 0.28)';
   const [horizontalTransitionActiveState, setHorizontalTransitionActiveState] =
     useState(horizontalExpanded);
 
@@ -550,12 +548,14 @@ function IdeaCardComponent({
     <Card
       variant="outlined"
       sx={{
-        bgcolor: 'background.paper',
-        borderRadius: 2,
+        bgcolor: '#27456b',
+        backgroundImage: 'none',
+        borderRadius: '6px',
         maxWidth: horizontalExpanded ? 1000 : 430,
         width: '100%',
         mx: 'auto',
-        borderColor: dividerColor,
+        borderColor: 'rgba(169, 195, 222, 0.48)',
+        boxShadow: '0 8px 24px rgba(0, 13, 31, 0.12)',
         overflow: 'clip',
         transition: transitionEnabled
           ? `max-width ${HORIZONTAL_LAYOUT_TRANSITION_MS}ms ease`
@@ -567,7 +567,8 @@ function IdeaCardComponent({
           position: isExpanded ? 'sticky' : 'static',
           top: 0,
           zIndex: 1,
-          bgcolor: 'background.paper',
+          background: 'linear-gradient(105deg, rgba(78, 75, 116, 0.94) 0%, rgba(50, 74, 111, 0.98) 56%, rgba(39, 69, 107, 0.98) 100%)',
+          borderBottom: `1px solid ${dividerColor}`,
         }}
       >
         <Stack direction="row" sx={{ alignItems: 'center', minWidth: 0 }}>
@@ -716,10 +717,10 @@ function IdeaCardComponent({
           </Tooltip>
         </Stack>
 
-        <Divider />
+        <Divider sx={{ borderColor: dividerColor }} />
       </Box>
 
-      <CardContent>
+      <CardContent sx={{ backgroundColor: '#27456b', px: 2, py: 2 }}>
         <Stack spacing={2} sx={{ alignItems: 'center' }}>
           {!horizontalExpanded ? summarySection : null}
 

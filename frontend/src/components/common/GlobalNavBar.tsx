@@ -1,6 +1,6 @@
 // Minimal top navigation bar.
 //
-// Left: the app brand.
+// Left: the ARCH brand and a reserved icon slot.
 // Center: the session metrics dashboard (SessionDashboard).
 // Right: a group of action buttons (Prompt, Filter, Mermaid), a group
 // of import/export buttons, and the GitHub link.
@@ -20,6 +20,10 @@
 // lives inside ChatInput, replacing the send control while a response
 // is being generated. `isStreaming` is still accepted here because it
 // drives the disabled state of the remaining toolbar actions.
+//
+// Visual refresh: the navigation bar adopts the ARCH visual identity.
+// The brand mark is loaded from /arch-mark.png in the public directory.
+// The session dashboard is displayed on its own translucent dark surface.
 //
 // Language switching is intentionally not included here; it will be
 // wired in when the i18n stage (Stage 12) lands.
@@ -82,39 +86,61 @@ function GlobalNavBar({
       component="header"
       sx={{
         px: 2,
-        minHeight: 48,
+        height: 38,
+        minHeight: 38,
+        maxHeight: 38,
         width: '100%',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 2,
-        borderBottom: 1,
-        borderColor: 'divider',
-        bgcolor: 'background.paper',
+        borderBottom: '1px solid rgba(190, 211, 232, 0.22)',
+        background:
+          'linear-gradient(105deg, #5A708B 0%, #05264F 42%, #05264F 76%, #000102 100%)',
         flexShrink: 0,
         boxSizing: 'border-box',
+        color: '#f5f8fc',
       }}
     >
-      {/* Brand container fixed width to balance the right side */}
+      {/* Brand container fixed width to balance the right side. */}
       <Box
         sx={{
           display: 'flex',
           alignItems: 'center',
           minWidth: 180,
+          gap: 0.5,
         }}
       >
+        {/* The brand asset is served from the frontend public directory. */}
+        <Box
+          component="img"
+          src="/arch-mark.png"
+          alt=""
+          aria-hidden="true"
+          sx={{
+            display: 'block',
+            width: 40,
+            height: 33,
+            objectFit: 'contain',
+            flex: '0 0 40px',
+          }}
+        />
         <Typography
           variant="subtitle1"
           component="span"
           sx={{
-            fontWeight: 700,
-            letterSpacing: 0.3,
+            color: '#f7f9fc',
+            fontFamily: '"Roboto Condensed", "Arial Narrow", sans-serif',
+            fontSize: 17,
+            fontWeight: 900,
+            letterSpacing: -0.35,
+            lineHeight: 1,
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
           }}
         >
-          AI Project Architect
+          ARCH
         </Typography>
       </Box>
 
@@ -123,15 +149,40 @@ function GlobalNavBar({
         direction="row"
         sx={{
           flex: 1,
+          minWidth: 0,
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
         {sessionStats ? (
-          <SessionDashboard
-            personalized={personalized}
-            stats={sessionStats}
-          />
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              px: 0.75,
+              py: 0.2,
+              minWidth: 0,
+              maxWidth: '100%',
+              boxSizing: 'border-box',
+              overflow: 'hidden',
+              border: '1px solid rgba(151, 190, 226, 0.34)',
+              borderRadius: '5px',
+              background:
+                'linear-gradient(108deg, rgba(5, 34, 65, 0.88) 0%, rgba(3, 27, 54, 0.92) 100%)',
+              boxShadow: 'none',
+              color: '#f5f8fc',
+              whiteSpace: 'nowrap',
+              '& .MuiTypography-root': {
+                color: '#f5f8fc',
+              },
+            }}
+          >
+            <SessionDashboard
+              personalized={personalized}
+              stats={sessionStats}
+            />
+          </Box>
         ) : null}
       </Stack>
 
@@ -142,7 +193,19 @@ function GlobalNavBar({
           alignItems: 'center',
           justifyContent: 'flex-end',
           minWidth: 180,
-          gap: 4, // Consistent gap between groups
+          gap: 2,
+          '& .MuiIconButton-root': {
+            color: 'rgba(247, 250, 255, 0.92)',
+            borderRadius: '5px',
+            width: 30,
+            height: 30,
+            '&:hover': {
+              backgroundColor: 'rgba(226, 239, 252, 0.14)',
+            },
+            '&.Mui-disabled': {
+              color: 'rgba(229, 238, 248, 0.32)',
+            },
+          },
         }}
       >
         {/* Group 3: Prompt, Filters, Diagram */}
@@ -153,6 +216,7 @@ function GlobalNavBar({
                 size="small"
                 onClick={onOpenPromptDialog}
                 disabled={isStreaming}
+                aria-label="System prompt"
               >
                 <TuneIcon fontSize="small" />
               </IconButton>
@@ -166,6 +230,7 @@ function GlobalNavBar({
                   size="small"
                   onClick={onToggleFilters}
                   aria-expanded={isFilterSidebarOpen}
+                  aria-label="Toggle filters"
                   disabled={isStreaming || messagesLength === 0}
                 >
                   <FilterListIcon fontSize="small" />
@@ -186,6 +251,7 @@ function GlobalNavBar({
                 size="small"
                 onClick={onOpenMermaidDialog}
                 disabled={isStreaming || !hasMermaidCode}
+                aria-label="View architecture diagram"
               >
                 <AccountTreeOutlinedIcon fontSize="small" />
               </IconButton>
@@ -206,6 +272,7 @@ function GlobalNavBar({
                 size="small"
                 onClick={onMainExportClick}
                 disabled={isStreaming || messagesLength === 0}
+                aria-label="Export"
               >
                 <DownloadOutlinedIcon fontSize="small" />
               </IconButton>
@@ -214,7 +281,7 @@ function GlobalNavBar({
         </Box>
 
         {/* Group 1: GitHub */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           <Tooltip title="View on GitHub">
             <IconButton
               component="a"
