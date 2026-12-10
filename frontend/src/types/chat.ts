@@ -83,6 +83,12 @@ export interface ApiResponse<T = unknown> {
 // field are upgraded by the parser, which falls back to 'Development
 // Plan' when "title" is missing.
 //
+// Localised fixed section labels: "labels" supplies the three fixed
+// section titles (Summary / Tech Stack / Risks) in the user's language.
+// The parser always returns a complete object; legacy payloads that omit
+// the field receive the classic English defaults so the card never shows
+// an empty header.
+//
 // If parsing fails entirely, the raw content is rendered as Markdown.
 // ---------------------------------------------------------------------------
 
@@ -132,6 +138,14 @@ export interface ProjectPlan {
   // model omits the field (legacy payloads) so the card header never
   // becomes empty.
   title: string;
+  // Localised titles for the three fixed sections of the plan card.
+  // Always present after parsing; the parser supplies English defaults
+  // when the model (or a legacy payload) omits the field.
+  labels: {
+    summary: string;
+    stack: string;
+    risks: string;
+  };
   summary: string[];
   stack: ProjectStackArea[];
   sections: ProjectSection[];

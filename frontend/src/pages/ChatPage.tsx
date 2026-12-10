@@ -1,6 +1,13 @@
 // Main chat page: message feed, model selector, input, streaming state,
 // error surface, session-wide search and expand/collapse controls.
 //
+// v0.16.2: chat state (messages / isStreaming / promptSettings) is now
+// received from AppShell as props. ChatPage no longer owns the persisted
+// state; it only owns view-level state (expanded cards, compare mode,
+// filters, selection mode, dialogs, search, quota-driven live state).
+// This is the minimal lift required so SessionDashboard can render in
+// GlobalNavBar.
+//
 // Response dispatch:
 //   - "plan"   -> collapsible IdeaCard (summary visible, details on expand)
 //   - "answer" -> rendered as a normal assistant Markdown message
@@ -18,14 +25,15 @@
 //
 // Stage 6 (Local persistence and privacy):
 //   - The chat history is persisted to sessionStorage under the key
-//     "ai-chat-history" and restored on mount.
+//     "ai-chat-history" (by AppShell) and restored on mount (by AppShell).
 //
 // Stage 7 (Transparency and prompt customization):
 //   - A "System Prompt" button opens a modal for inspecting, editing
 //     and templating the system prompt sent with every request.
+//   - Prompt settings live in AppShell; ChatPage receives them as props.
 //
 // Stage 8 (Multi-LLM compare mode):
-//   - A "Compare" switch turns the single-model input into a pair of
+//   - A "Compare" icon toggles the single-model input into a pair of
 //     model selectors (Model A / Model B).
 //   - One user message triggers two PARALLEL requests to POST /api/chat.
 //
@@ -34,11 +42,12 @@
 //   - Token usage is delivered as a final SSE chunk.
 //   - MessageMetricsBar renders latency, tokens, thumbs up / down, and
 //     the regenerate trigger.
-//   - SessionDashboard renders aggregate stats above the feed.
+//   - SessionDashboard used to render here; in v0.16.2 it moved to
+//     GlobalNavBar so the aggregate stats live in the top bar.
 //
 // Adaptive planning (preferences from feedback):
 //   - Thumbs up / thumbs down ratings feed a lightweight preference
-//     profile.
+//     profile computed in AppShell and passed as a prop.
 //
 // Stage 10 (Export to working artifacts):
 //   - ExportMenu offers session exports and last-plan exports.
@@ -66,8 +75,7 @@
 //   - ChatNavRail renders one marker per visible conversation turn
 //     (requests plus orphaned answers). The rail is a pure client-side
 //     navigation aid; active marker is derived from scroll position.
-//   - The rail now shares a fixed flex container with the SearchMatchBar
-//     (see the Search Session block below).
+//   - The rail shares a fixed flex container with the SearchMatchBar.
 //
 // Regenerate / retry / edit (post-Stage 15):
 //   - Regenerate: streams a fresh response into the SAME message id.
@@ -94,34 +102,42 @@
 //     mutation (rating, deleting, toggling a plan card, search query
 //     change, dialog open, ...) leaves the scroll position untouched.
 //
+// v0.18.2 (ARCH control-surface refinement):
+//   - Model selectors, quota badges and their option menu receive
+//     dedicated translucent dark-blue surfaces.
+//   - Clear History uses a wider expanded state so its full label remains
+//     visible without changing the compact icon-only state.
+//   - ChatInput receives the dark gradient and border without overriding
+//     its intrinsic height or internal TextField padding.
+//
 // Collapse-to-summary scroll (post-Stage 15 refinement):
 //   - When a card is collapsed while the Summary section is outside the
 //     feed's visible area, ChatPage smoothly scrolls the card's row back
 //     to the top of the viewport. The exception is a card that is the
 //     last visual row of the feed: collapsing it already reveals the
 //     summary because there is nothing below to push it out of view.
-//   - Compare-pair rows are exempt from the "last row" exception: one
-//     side collapsing does not shrink the row because the other side
-//     keeps the height, so the summary may still be hidden and the
-//     scroll is required.
+//   - Compare-pair rows are exempt from the "last row" exception.
 //   - The row anchor id used by the scroll is resolved through
 //     resolveRowAnchorId: the outer row-level DOM id is rendered only
 //     on the left side of a compare pair, so collapsing the right card
 //     must fall back to the pair's first message id.
 //   - The smooth scroll is scheduled to START only AFTER the collapse
-//     CSS-grid animation has settled. Running both motions
-//     simultaneously caused a visible shake in the feed. The current
-//     delay is COLLAPSE_SCROLL_DELAY_MS = 1000 ms (a full second), which
-//     is well beyond the ~250 ms animation, so the card is fully at
-//     rest before the scroll begins.
+//     CSS-grid animation has settled (COLLAPSE_SCROLL_DELAY_MS = 1000 ms).
 //
-// MUI v9 notes.
+// MUI v9 notes:
+//   - layout props (alignItems, justifyContent, display, gap, flexWrap)
+//     must be passed via sx, not as direct component props.
+//   - TextField uses slotProps.htmlInput / slotProps.input, never
+//     inputProps / InputProps.
+//   - Switch onChange signature is
+//     (event: ChangeEvent<HTMLInputElement>, checked: boolean) => void.
 //
 // React 19 note: use explicit ReactNode types.
 //
-// v0.13.0 (quota visibility).
+// v0.13.0 (quota visibility): ModelQuotaBadge, useQuotaStatus,
+// onQuota SSE payload.
 //
-// Active / inactive slider marks (v0.13.x).
+// Active / inactive slider marks (v0.13.x): RangeMark { value, active }.
 //
 // Search Session (v0.13.x, NON-DESTRUCTIVE navigator):
 //   - The search input no longer filters the feed. It highlights
@@ -136,27 +152,20 @@
 //   - A SearchInput in the header shows "x / y" plus prev / next
 //     buttons. On focus it selects the full current query so the user
 //     can immediately overwrite it.
-//   - Prev / next navigation walks the matches in document order
-//     (which matches the reading order: user request first, then the
-//     left side of a compare pair, then the right side).
+//   - Prev / next navigation walks the matches in document order.
 //   - A SearchMatchBar is rendered to the LEFT of the ChatNavRail
 //     inside a shared fixed flex container. It is only rendered when
-//     the rail is visible (same breakpoint, same visibility rule) AND
-//     the current query yields at least one match. Each match-bar row
-//     mirrors the corresponding rail row and shows the match count of
-//     that conversation turn.
+//     the rail is visible AND the current query yields at least one
+//     match.
 //   - Navigating to a match inside a collapsed card force-expands
 //     that card (via searchForceExpandedId, independent of the user's
 //     own expandedIds). Moving away collapses the previous
-//     force-expanded card automatically. Clearing the query or
-//     switching to another match always restores the user's original
-//     expansion state.
+//     force-expanded card automatically.
 //   - While the search is active (query non-empty), the CSS-grid
 //     expansion transition on IdeaCard is disabled, so scrollIntoView
 //     always targets the final layout.
 //   - The collapsed IdeaCard header shows a colored "N matches" badge
-//     when it contains hidden matches. The card itself is NOT opened
-//     by typing a query.
+//     when it contains hidden matches.
 //   - The old "No messages match your search" placeholder is gone: the
 //     search no longer hides messages. A placeholder is still shown
 //     when the FilterSidebar hides every message.
@@ -165,46 +174,201 @@
 // Search effect ordering (fix for the "Cannot access 'visibleRows'
 // before initialization" crash):
 //   - Effect 1 (reset on query change) is declared early: it does not
-//     reference visibleRows, so it can live above the visibleRows memo.
+//     reference visibleRows.
 //   - Effects 2, 3 and 4 (match counting, current-class application
-//     and deferred scroll) are declared AFTER the visibleRows memo,
-//     because their dependency arrays reference visibleRows. Declaring
-//     them above its definition would hit the const declaration's
-//     temporal dead zone and throw a ReferenceError at render time.
+//     and deferred scroll) are declared AFTER the visibleRows memo
+//     they depend on is computed.
 //
 // Scroll-to-bottom visibility guard:
 //   - The FAB must not appear when the feed cannot scroll (empty
 //     session, everything filtered out, or short content). We track
-//     feed overflow via a layout effect (message/filter changes) plus
-//     ResizeObserver (viewport changes), and combine it with the
-//     user's own scroll position when deciding whether the FAB is
-//     visible.
+//     feed overflow via a layout effect plus ResizeObserver.
 //
 // v0.15.1 (dynamic OpenRouter whitelist):
-//   - The model selector is now populated from getAllModels() (the
-//     merged static + dynamic registry) instead of directly from
+//   - The model selector is populated from getAllModels() (the merged
+//     static + dynamic registry) instead of directly from
 //     AVAILABLE_MODELS.
-//   - useOpenRouterModels() runs once on mount. When the fetch
-//     succeeds, registerDynamicModels updates the registry and the
-//     hook's internal setState re-renders ChatPage, so getAllModels()
-//     returns the extended list on the next pass.
+//   - useOpenRouterModels() runs once on mount.
 //   - AVAILABLE_MODELS is still imported for the initial selectedModel
-//     value. The initial value must be the first static Groq model so
-//     it matches the backend's DEFAULT_MODEL regardless of any dynamic
-//     registry state.
+//     value.
 //
 // v0.15.2 (quota sync on early abort):
-//   - The backend now emits the SSE quota payload as the FIRST event,
-//     so under normal conditions the badge updates as soon as the
-//     request is accepted (see chatController.ts).
+//   - The backend emits the SSE quota payload as the FIRST event, so
+//     under normal conditions the badge updates as soon as the request
+//     is accepted.
 //   - runStreamToMessage tracks a per-request quotaReceived flag. If
-//     no quota payload ever arrives (abort before the first chunk,
-//     network error, JSON error response before SSE starts), the
-//     finally block calls refreshQuota() from useQuotaStatus, which
-//     re-issues GET /api/quota and resynchronizes the badge with the
-//     authoritative server-side counter.
-//   - This fallback fires only when SSE never delivered quota for the
-//     request, so successful streams do not pay an extra round-trip.
+//     no quota payload ever arrives, the finally block calls
+//     refreshQuota() from useQuotaStatus.
+//
+// v0.16.2 (layout & state-lifting clean-up):
+//   - Container maxWidth="md" was removed; the chat layout now fills
+//     the available width (the wide-screen counterpart of the fixed
+//     NavRail). Padding is preserved for readability.
+//   - The duplicate "AI Project Architect" heading was removed: the
+//     brand lives only in GlobalNavBar.
+//   - The "Your data is stored only in this browser tab" note keeps its
+//     position below the input but drops the outlined border and uses
+//     the standard variant with reduced font size.
+//   - messages / isStreaming / promptSettings / preferenceProfile are
+//     props (see AppShell). Local shadows of these values were removed
+//     so the shell and the page can never disagree.
+//
+// v0.16.3 (fullscreen & centering):
+//   - Replaced MUI Container with a full-width Box to ensure the chat
+//     layout truly takes 100% of the available screen space.
+//   - Centered the privacy note text using justifyContent: 'center'.
+//
+// v0.16.4 (chat width constraint & external scrollbar):
+//   - Chat area is now centered and constrained to a max width of 800px.
+//     This applies to the header, the feed, and the input area.
+//   - The scrollbar was moved outside the chat area. The actual scrolling
+//     happens on the outermost Box, which spans 100% width. Inside it, a
+//     centered Box (maxWidth 800px) wraps the visible bordered Paper.
+//     This places the scrollbar at the far right edge of the screen,
+//     acting like a page scrollbar, exactly as requested.
+//
+// v0.16.5 (Layout restructure):
+//   - Left Sidebar introduced (Marker 3 & 4).
+//   - Search, Clear History, Expand All moved to top-left.
+//   - Compare toggle (Icon), Quota Badges, Model Selects moved to bottom-left.
+//   - Model Select width constrained to 290px with truncation & tooltip.
+//   - Top toolbar now only contains Filter, Mermaid, Export, Import, Tune, Stop.
+//
+// v0.16.6 (Layout centering & scrollbar fix):
+//   - Added a fixed 320px right spacer inside the scroll container to
+//     balance the left sidebar. This perfectly centers the chat area
+//     on the screen (Marker 1).
+//   - The scrollbar is now pushed to the far right edge of the screen
+//     by using flexible spacers around the central 900px content
+//     and placing the fixed right spacer inside the scroll container.
+//     This makes it act like a page scrollbar (Marker 2).
+//   - The Quota badge in the left sidebar is explicitly aligned to
+//     the left edge (Marker 3).
+//
+// v0.16.7 (Layout refinement: Input fixed & no horizontal scroll):
+//   - The input area and privacy note are placed in the same central
+//     layout column as the feed but strictly outside the scrolling
+//     container (Marker 1). This keeps them fixed at the bottom.
+//   - The scrolling container is now explicitly constrained with
+//     overflowX: 'hidden' to eliminate horizontal scrollbars and
+//     scrollbar intersection artifacts (Marker 2). Added scrollbarGutter
+//     for layout stability.
+//
+// v0.16.8 (Layout alignment fix):
+//   - Left Sidebar moved out of the Main Layout to be a direct sibling
+//     of the Right Area. This allows the Top Toolbar and Input Area to
+//     span the same width context as the Feed Area.
+//   - The flex spacers `[flex: 1] [maxWidth: 900px] [flex: 1] [320px spacer]`
+//     are now consistently applied to the Top Toolbar, Feed Area, and
+//     Input Area, ensuring they all perfectly center and align with
+//     the chat area on screen (Marker 1).
+//
+// v0.16.9: Toolbar actions (Filter, Mermaid, Export, Import, Tune) were
+// moved to GlobalNavBar. The states required by those actions (filters,
+// selection mode, dialogs, etc.) were lifted to AppShell and are now
+// passed as props. The Top Toolbar is removed.
+//
+// v0.17.0 (Centering fix & visual edges):
+//   - Added scrollbarGutter: 'stable both-edges' to the feed area to
+//     prevent the scrollbar from shifting the chat block left.
+//   - Removed px: 2 from the left sidebar container and moved it to inner
+//     elements, ensuring the left sidebar block and the right spacer have
+//     perfectly identical visual widths (Marker 1).
+//
+// v0.17.1 (Symmetric centering & left sidebar alignment):
+//   - Restructured the Feed Area and Input Area so that the central
+//     content (maxWidth: 900) is wrapped in a single parent Box which
+//     is centered via flex spacers. The scrollbar is applied to this
+//     single parent, ensuring the Feed and Input areas share the exact
+//     same width and centering.
+//   - Left sidebar now uses exact symmetric padding (px: 2 on the
+//     container) to perfectly match the visual weight of the right
+//     spacer (Marker 1).
+//   - Adjusted paddingBottom of the left sidebar (pb: 3) and the Input
+//     Area (pb: 2, pt: 1) so the model selector aligns horizontally
+//     with the chat input (Marker 2).
+//
+// v0.17.2 (Flexbox overflow fix & perfect centering):
+//   - Removed flexShrink: 0 from the central chat block (maxWidth: 900).
+//     Previously, on narrower screens, the central block refused to
+//     shrink, pushing the 320px right spacer off-screen and causing
+//     the chat to appear shifted right.
+//   - Wrapped the central chat content in a flex: 1 container with
+//     justifyContent: 'center'. This allows the chat to shrink
+//     gracefully while remaining perfectly centered in the available
+//     space.
+//   - Removed px: 2 from the outer left sidebar container and applied
+//     it to inner blocks, ensuring its absolute width (320px) matches
+//     the right spacer perfectly, eliminating visual asymmetry.
+//
+// v0.17.3 (Layout tweaks):
+//   - ScrollToBottomButton moved left (right 24 -> 64) and down closer
+//     to the input (mb 2 -> 0.5).
+//   - Left sidebar and both matching right spacers widened from 320 to
+//     360 to give the search box and model selects more horizontal room.
+//   - Model select maxWidth raised from 290 to 320.
+//   - Reduced vertical gap between ChatInput and the privacy note
+//     (Alert mt from 1 to 0.5) and below the note (input area pb from
+//     2 to 1).
+//   - Left sidebar pb reduced from 6 to 4.5 to keep the model selector
+//     aligned with ChatInput after the input area became 12px shorter.
+//
+// v0.17.4 (Dropdown positioning & privacy icon tweak):
+//   - The privacy warning icon (LockOutlinedIcon) reduced to 0.8rem
+//     and vertically centered against the message text via root
+//     alignItems: 'center' on the Alert. The icon wrapper keeps
+//     alignItems: 'center' to center the SVG within the wrapper.
+//   - All three model Select dropdowns now open diagonally down-right
+//     from their trigger (anchorOrigin: bottom-right,
+//     transformOrigin: top-left), so the menu never covers the parent
+//     Select. MenuProps is used because it is accepted by Select in
+//     all MUI versions.
+//
+// v0.17.5 (Inline streaming stop):
+//   - ChatInput now owns the streaming stop control: while isStreaming
+//     is true, the send slot renders a red stop IconButton instead of
+//     the send IconButton. onStop is provided by ChatPage and simply
+//     aborts the active controller. The stop button in GlobalNavBar
+//     is removed; isStreaming continues to drive the disabled state
+//     of the remaining toolbar actions.
+//   - handleStopStreaming is a small useCallback around
+//     abortControllerRef.current?.abort(). It is only wired to
+//     ChatInput; all other send flows are unchanged.
+//
+// v0.17.6 (Nav rail windowing & hidden-match badges):
+//   - When the total anchor count exceeds RAIL_WINDOW_SIZE (9), the
+//     rail renders a sliding window of 9 anchors centered on the
+//     active marker (with deficit overflow when the active is near
+//     an edge). Above and below the marker list the rail renders
+//     compact up / down arrows that slide the window by up to
+//     RAIL_SCROLL_STEP (5) anchors per click. Arrow buttons are
+//     disabled when there are no hidden anchors on their side.
+//   - The window auto-recenters whenever the active anchor exits the
+//     current window (scroll, click on a marker, session change).
+//     Manual arrow navigation does NOT trigger re-centering because
+//     the active anchor does not change - this lets the user browse
+//     hidden markers without the window snapping back.
+//   - SearchMatchBar mirrors the arrow rows and renders an aggregate
+//     match count for the hidden anchors on the corresponding side,
+//     so the user sees "how many matches are off-screen" at a glance.
+//   - All changes are additive. The non-windowed behavior (<= 9
+//     anchors) is byte-for-byte identical to v0.17.5. No new npm
+//     dependencies, env vars, storage keys or backend changes.
+//
+// v0.17.10 (Responsive side-column priority):
+//   - The left sidebar and matching right spacers share a viewport-based
+//     width that decreases from 320px to 200px while the central chat and
+//     input remain at 900px.
+//   - Below 1300px, the side regions are hidden so the central layout can
+//     use the available width without being compressed by fixed side areas.
+//   - Feed and input retain matching column geometry at every breakpoint.
+//
+// v0.17.11 (Expandable central content):
+//   - Side columns and matching right spacers retain a 320px maximum width.
+//   - The feed and input columns expand into the available space beyond 900px.
+//   - Markdown answers and structured plan cards fill the expanded message area.
+//   - User message bubbles retain their existing responsive width limits.
+
 import {
   useCallback,
   useEffect,
@@ -213,45 +377,36 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ChangeEvent } from 'react';
+import type { Dispatch, SetStateAction, RefObject } from 'react';
 import {
   Alert,
-  Badge,
   Box,
   Button,
-  Container,
   Dialog,
   DialogActions,
   DialogContent,
   DialogContentText,
   DialogTitle,
   FormControl,
-  FormControlLabel,
   IconButton,
   InputLabel,
   MenuItem,
   Paper,
   Select,
-  Switch,
   Tooltip,
   Typography,
 } from '@mui/material';
 import type { SelectChangeEvent } from '@mui/material';
-import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import CallSplitIcon from '@mui/icons-material/CallSplit';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
-import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
-import FilterListIcon from '@mui/icons-material/FilterList';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
-import TuneIcon from '@mui/icons-material/Tune';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import ChatInput from '../components/chat/ChatInput';
 import ChatNavRail from '../components/chat/ChatNavRail';
 import ExportMenu from '../components/chat/ExportMenu';
 import FilterSidebar from '../components/chat/FilterSidebar';
-import ImportMenu from '../components/chat/ImportMenu';
 import {
   ComparePairRow,
   SingleMessageRow,
@@ -263,8 +418,6 @@ import type { RangeMark } from '../components/chat/RangeFilterControl';
 import ScrollToBottomButton from '../components/chat/ScrollToBottomButton';
 import SearchInput from '../components/chat/SearchInput';
 import SearchMatchBar from '../components/chat/SearchMatchBar';
-import SessionDashboard from '../components/chat/SessionDashboard';
-import type { SessionStats } from '../components/chat/SessionDashboard';
 import SystemPromptViewer from '../components/chat/SystemPromptViewer';
 import ErrorSnackbar from '../components/common/ErrorSnackbar';
 import SuccessSnackbar from '../components/common/SuccessSnackbar';
@@ -274,7 +427,6 @@ import { useQuotaStatus } from '../hooks/useQuotaStatus';
 import { useOpenRouterModels } from '../hooks/useOpenRouterModels';
 import { streamChat } from '../services/api';
 import type { QuotaPayload } from '../services/api';
-import { AVAILABLE_MODELS } from '../types/chat';
 import type {
   ChatApiMessage,
   MessageFeedback,
@@ -288,32 +440,18 @@ import { copyToClipboard } from '../utils/clipboard';
 import { planToMermaid } from '../utils/exportFormats';
 import { getAllModels } from '../utils/modelRegistry';
 import { parseProjectResponse } from '../utils/parseProjectPlan';
-import {
-  clearHistory,
-  loadHistory,
-  saveHistory,
-} from '../utils/sessionStorage';
-import {
-  loadPromptSettings,
-  savePromptSettings,
-} from '../utils/promptStorage';
+import { clearHistory } from '../utils/sessionStorage';
 import type { PromptSettings } from '../utils/promptStorage';
-import {
-  computePreferenceProfile,
-  formatPreferenceBlock,
-} from '../utils/preferences';
+import { formatPreferenceBlock } from '../utils/preferences';
+import type { PreferenceProfile } from '../utils/preferences';
 import {
   DEFAULT_FILTERS,
   computeConversationTurns,
   computeVisibleTurnIds,
-  countActiveFilters,
   isFiltersActive,
   mapMessagesToTurns,
 } from '../utils/chatFilters';
-import type {
-  ChatFilters,
-  ParsedMessageKind,
-} from '../utils/chatFilters';
+import type { ChatFilters, ParsedMessageKind } from '../utils/chatFilters';
 import type { ImportResult } from '../utils/importFormats';
 import {
   DEFAULT_COMPARE_MODEL_A,
@@ -326,39 +464,99 @@ import {
 } from './chatPageHelpers';
 import type { RenderedMessage, RenderRow } from './chatPageHelpers';
 
-// Delay between the start of the collapse animation and the forced
-// smooth scroll. Set to a full second (1000 ms) so the ~250 ms
-// grid-template-rows animation has long finished and the feed has
-// reached its final layout before the scroll begins. This eliminates
-// the visible shake that occurred when both motions ran at once. The
-// search-active fast path (delayMs === 0) is unaffected: while a query
-// is active the card transition is disabled, so scrolling on the next
-// frame is already correct.
 const COLLAPSE_SCROLL_DELAY_MS = 1000;
 
-// Per-turn pairing info used by the regenerate / retry / edit handlers
-// and by the auto-scroll effect.
+// Nav rail windowing (v0.17.6). When the full anchor list exceeds
+// RAIL_WINDOW_SIZE, only a sliding window of RAIL_WINDOW_SIZE anchors
+// is rendered, centered on the active anchor. Arrows slide the window
+// by up to RAIL_SCROLL_STEP anchors. RAIL_ACTIVE_RADIUS is the number
+// of anchors shown on each side of the active one before the window
+// has to recenter.
+const RAIL_WINDOW_SIZE = 9;
+const RAIL_ACTIVE_RADIUS = 4;
+const RAIL_SCROLL_STEP = 5;
+
 interface TurnInfo {
   userId: string | null;
   assistantIds: string[];
 }
 
-function ChatPage() {
-  const [messages, setMessages] = useState<UIMessage[]>(() => loadHistory());
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
-  const [selectedModel, setSelectedModel] = useState<string>(
-    AVAILABLE_MODELS[0].value,
-  );
+interface ChatPageProps {
+  messages: UIMessage[];
+  setMessages: Dispatch<SetStateAction<UIMessage[]>>;
+  isStreaming: boolean;
+  setIsStreaming: Dispatch<SetStateAction<boolean>>;
+  promptSettings: PromptSettings;
+  onApplyPrompt: (prompt: string, templateId: string) => void;
+  preferenceProfile: PreferenceProfile;
+
+  // Lifted UI state
+  errorMessage: string;
+  setErrorMessage: Dispatch<SetStateAction<string>>;
+  successMessage: string;
+  setSuccessMessage: Dispatch<SetStateAction<string>>;
+  selectedModel: string;
+  setSelectedModel: Dispatch<SetStateAction<string>>;
+  filters: ChatFilters;
+  setFilters: Dispatch<SetStateAction<ChatFilters>>;
+  isFilterSidebarOpen: boolean;
+  setIsFilterSidebarOpen: Dispatch<SetStateAction<boolean>>;
+  isPromptDialogOpen: boolean;
+  setIsPromptDialogOpen: Dispatch<SetStateAction<boolean>>;
+  isMermaidDialogOpen: boolean;
+  setIsMermaidDialogOpen: Dispatch<SetStateAction<boolean>>;
+  selectionMode: boolean;
+  setSelectionMode: Dispatch<SetStateAction<boolean>>;
+  selectedMessageIds: Set<string>;
+  setSelectedMessageIds: Dispatch<SetStateAction<Set<string>>>;
+  pendingImport: ImportResult | null;
+  setPendingImport: Dispatch<SetStateAction<ImportResult | null>>;
+  importId: number;
+  abortControllerRef: RefObject<AbortController | null>;
+
+  onConfirmImport: () => void;
+  onCancelImport: () => void;
+}
+
+function ChatPage({
+  messages,
+  setMessages,
+  isStreaming,
+  setIsStreaming,
+  promptSettings,
+  onApplyPrompt,
+  preferenceProfile,
+  errorMessage,
+  setErrorMessage,
+  successMessage,
+  setSuccessMessage,
+  selectedModel,
+  setSelectedModel,
+  filters,
+  setFilters,
+  isFilterSidebarOpen,
+  setIsFilterSidebarOpen,
+  isPromptDialogOpen,
+  setIsPromptDialogOpen,
+  isMermaidDialogOpen,
+  setIsMermaidDialogOpen,
+  selectionMode,
+  setSelectionMode,
+  selectedMessageIds,
+  setSelectedMessageIds,
+  pendingImport,
+  setPendingImport: _setPendingImport, // Kept for the existing prop contract.
+  importId,
+  abortControllerRef,
+  onConfirmImport,
+  onCancelImport,
+}: ChatPageProps) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [horizontalExpandedIds, setHorizontalExpandedIds] = useState<Set<string>>(
+    new Set(),
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [isClearDialogOpen, setIsClearDialogOpen] = useState(false);
-  const [promptSettings, setPromptSettings] = useState<PromptSettings>(() =>
-    loadPromptSettings(),
-  );
-  const [isPromptDialogOpen, setIsPromptDialogOpen] = useState(false);
-  const [isMermaidDialogOpen, setIsMermaidDialogOpen] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const [compareModelA, setCompareModelA] = useState<string>(
     DEFAULT_COMPARE_MODEL_A,
@@ -367,21 +565,11 @@ function ChatPage() {
     DEFAULT_COMPARE_MODEL_B,
   );
   const [diffModePairs, setDiffModePairs] = useState<Set<string>>(new Set());
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(
-    new Set(),
-  );
-  const [filters, setFilters] = useState<ChatFilters>(() => ({
-    ...DEFAULT_FILTERS,
-  }));
-  const [isFilterSidebarOpen, setIsFilterSidebarOpen] = useState(false);
-  const [pendingImport, setPendingImport] = useState<ImportResult | null>(null);
-  // Tracks whether the feed currently has enough content to scroll.
-  // Used together with isScrolledUp to prevent the ScrollToBottomButton
-  // from appearing when the feed is empty, fully filtered out, or short
-  // enough that no scrollbar exists. Without this guard the button
-  // remains visible after deletions because the useScrolledUp hook has
-  // no way to observe content shrinking without a scroll event.
+
+  // Sliding window start for the navigation rail (v0.17.6). Only
+  // meaningful when windowing is active (total anchors > RAIL_WINDOW_SIZE).
+  const [railWindowStart, setRailWindowStart] = useState(0);
+
   const [feedHasOverflow, setFeedHasOverflow] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -398,29 +586,9 @@ function ChatPage() {
 
   // --- End search session state -----------------------------------------
 
-  // v0.15.2: refresh is now consumed by runStreamToMessage as a
-  // fallback when SSE never delivered a quota payload for a request
-  // (early abort, network error, JSON error response before SSE
-  // starts). The hook already exposed refresh(); we only destructure
-  // it under a descriptive local name to keep the call sites readable.
   const { quota, refresh: refreshQuota, applyStreamQuota } = useQuotaStatus();
 
-  // v0.15.1: dynamic OpenRouter free-model whitelist.
-  //
-  // The hook fetches GET /api/models/openrouter-free once on mount and
-  // registers the result in utils/modelRegistry. When the fetch
-  // succeeds, the hook's internal setState re-renders ChatPage, so the
-  // getAllModels() calls in the JSX below return the extended list on
-  // the next pass. On failure the registry is unchanged, and the
-  // selector keeps showing only the static Groq + Google models.
-  //
-  // The return value is intentionally ignored here: reactivity is
-  // driven by the hook's internal state, and getAllModels() returns a
-  // cached snapshot (see rebuildSnapshot in modelRegistry.ts), so no
-  // additional state or memoization is required at this level.
   useOpenRouterModels();
-
-  const abortControllerRef = useRef<AbortController | null>(null);
 
   const parseCacheRef = useRef<
     Map<string, { content: string; parsed: ProjectResponse | null }>
@@ -430,21 +598,24 @@ function ChatPage() {
 
   const pendingScrollToBottomRef = useRef(true);
 
-  // Cancellation handle for the scheduled collapse-scroll. Stores either
-  // a cancelAnimationFrame or a clearTimeout closure, so a new toggle
-  // (and unmount) can cancel a pending scroll reliably.
   const pendingCollapseScrollCancelRef = useRef<(() => void) | null>(null);
 
   const isScrolledUp = useScrolledUp(scrollContainerRef);
 
+  // Reset local UI state on new import
   useEffect(() => {
-    if (!isStreaming) {
-      saveHistory(messages);
-    }
-  }, [messages, isStreaming]);
+    if (importId === 0) return;
+    setExpandedIds(new Set());
+    setHorizontalExpandedIds(new Set());
+    setSearchQuery('');
+    setSearchForceExpandedId(null);
+    setCurrentMatchIndex(0);
+    setTotalMatches(0);
+    setMatchCountByMessage(new Map());
+    setDiffModePairs(new Set());
+    pendingScrollToBottomRef.current = true;
+  }, [importId]);
 
-  // Cancel any pending collapse-scroll on unmount so a delayed scroll
-  // cannot fire after the feed has been torn down.
   useEffect(() => {
     return () => {
       if (pendingCollapseScrollCancelRef.current) {
@@ -454,22 +625,11 @@ function ChatPage() {
     };
   }, []);
 
-  // --- Search session effects (part 1) ----------------------------------
-  //
-  // Effect 1: reset the search navigation state whenever the query
-  // changes. The remaining search effects (Effects 2, 3, 4 - match
-  // counting, current-class application and deferred scroll) are
-  // declared further below, AFTER the visibleRows memo they depend on
-  // is computed. See the "Search session effects (part 2)" block.
   useEffect(() => {
     setSearchForceExpandedId(null);
     setCurrentMatchIndex(0);
     pendingScrollToMatchRef.current = false;
   }, [searchQuery]);
-
-  // --- End search session effects (part 1) ------------------------------
-
-  // --- Search session navigation ----------------------------------------
 
   const navigateToMatch = useCallback(
     (targetIndex: number): void => {
@@ -496,23 +656,20 @@ function ChatPage() {
 
       setCurrentMatchIndex(clamped);
 
-      const userExpanded = expandedIds.has(messageId);
+      const userExpanded =
+        expandedIds.has(messageId) || horizontalExpandedIds.has(messageId);
       if (!userExpanded) {
-        // Force this card open so the match is visible.
         setSearchForceExpandedId(messageId);
       } else if (
         searchForceExpandedId !== null &&
         searchForceExpandedId !== messageId
       ) {
-        // The previously force-expanded card is no longer the target
-        // and the target card is already open by the user. Collapse
-        // the previous forced card.
         setSearchForceExpandedId(null);
       }
 
       pendingScrollToMatchRef.current = true;
     },
-    [totalMatches, expandedIds, searchForceExpandedId],
+    [totalMatches, expandedIds, horizontalExpandedIds, searchForceExpandedId],
   );
 
   const handleNextMatch = useCallback((): void => {
@@ -529,13 +686,11 @@ function ChatPage() {
     navigateToMatch(currentMatchIndex - 1);
   }, [totalMatches, currentMatchIndex, navigateToMatch]);
 
-  // --- End search session navigation ------------------------------------
-
   const handleModelChange = useCallback(
     (event: SelectChangeEvent<string>): void => {
       setSelectedModel(event.target.value);
     },
-    [],
+    [setSelectedModel],
   );
 
   const handleOpenClearDialog = useCallback((): void => {
@@ -549,6 +704,7 @@ function ChatPage() {
   const handleConfirmClear = useCallback((): void => {
     setMessages([]);
     setExpandedIds(new Set());
+    setHorizontalExpandedIds(new Set());
     setSearchQuery('');
     setSearchForceExpandedId(null);
     setCurrentMatchIndex(0);
@@ -562,39 +718,23 @@ function ChatPage() {
     setIsFilterSidebarOpen(false);
     clearHistory();
     setIsClearDialogOpen(false);
-  }, []);
-
-  const handleOpenPromptDialog = useCallback((): void => {
-    setIsPromptDialogOpen(true);
-  }, []);
+  }, [
+    setMessages,
+    setSelectionMode,
+    setSelectedMessageIds,
+    setFilters,
+    setIsFilterSidebarOpen,
+  ]);
 
   const handleClosePromptDialog = useCallback((): void => {
     setIsPromptDialogOpen(false);
-  }, []);
-
-  const handleApplyPrompt = useCallback(
-    (prompt: string, templateId: string): void => {
-      const nextSettings: PromptSettings = { prompt, templateId };
-      setPromptSettings(nextSettings);
-      savePromptSettings(nextSettings);
-    },
-    [],
-  );
-
-  const handleOpenMermaidDialog = useCallback((): void => {
-    setIsMermaidDialogOpen(true);
-  }, []);
+  }, [setIsPromptDialogOpen]);
 
   const handleCloseMermaidDialog = useCallback((): void => {
     setIsMermaidDialogOpen(false);
-  }, []);
+  }, [setIsMermaidDialogOpen]);
 
   const systemPrompt = promptSettings.prompt;
-
-  const preferenceProfile = useMemo(
-    () => computePreferenceProfile(messages),
-    [messages],
-  );
 
   const preferenceBlock = useMemo(
     () => formatPreferenceBlock(preferenceProfile),
@@ -613,33 +753,39 @@ function ChatPage() {
     }));
   }, [quota]);
 
-  const handleToggleFilters = useCallback((): void => {
-    setIsFilterSidebarOpen((prev) => !prev);
-  }, []);
-
   const handleCloseFilters = useCallback((): void => {
     setIsFilterSidebarOpen(false);
-  }, []);
+  }, [setIsFilterSidebarOpen]);
 
-  const handleFiltersChange = useCallback((next: ChatFilters): void => {
-    setFilters(next);
-  }, []);
+  const handleFiltersChange = useCallback(
+    (next: ChatFilters): void => {
+      setFilters(next);
+    },
+    [setFilters],
+  );
 
-  const handleStop = useCallback((): void => {
-    abortControllerRef.current?.abort();
-  }, []);
-
-  const handleDeleteMessage = useCallback((id: string): void => {
-    setMessages((prev) => prev.filter((m) => m.id !== id));
-    setExpandedIds((prev) => {
-      if (!prev.has(id)) {
-        return prev;
-      }
-      const next = new Set(prev);
-      next.delete(id);
-      return next;
-    });
-  }, []);
+  const handleDeleteMessage = useCallback(
+    (id: string): void => {
+      setMessages((prev) => prev.filter((m) => m.id !== id));
+      setExpandedIds((prev) => {
+        if (!prev.has(id)) {
+          return prev;
+        }
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      setHorizontalExpandedIds((prev) => {
+        if (!prev.has(id)) {
+          return prev;
+        }
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    },
+    [setMessages],
+  );
 
   const handleScrollToBottom = useCallback((): void => {
     const container = scrollContainerRef.current;
@@ -648,6 +794,15 @@ function ChatPage() {
     }
     container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
   }, []);
+
+  // Aborts whatever request is currently in flight. The stop control
+  // used to live in GlobalNavBar; it now lives inside ChatInput and
+  // calls back through this handler. The behaviour is identical: the
+  // AbortController reference is owned by AppShell, so aborting here
+  // cancels the same in-flight request(s).
+  const handleStopStreaming = useCallback((): void => {
+    abortControllerRef.current?.abort();
+  }, [abortControllerRef]);
 
   const handleCopyMessage = useCallback(
     async (id: string): Promise<void> => {
@@ -666,7 +821,7 @@ function ChatPage() {
         setErrorMessage('Failed to copy to clipboard.');
       }
     },
-    [messages],
+    [messages, setSuccessMessage, setErrorMessage],
   );
 
   const handleToggleDiffMode = useCallback((pairId: string): void => {
@@ -690,7 +845,7 @@ function ChatPage() {
         prev.map((m) => (m.id === id ? { ...m, feedback } : m)),
       );
     },
-    [],
+    [setMessages],
   );
 
   const handleEnterSelectionMode = useCallback(
@@ -698,29 +853,28 @@ function ChatPage() {
       setSelectedMessageIds(new Set(preSelectedIds));
       setSelectionMode(true);
     },
-    [],
+    [setSelectedMessageIds, setSelectionMode],
   );
 
   const handleExitSelectionMode = useCallback((): void => {
     setSelectionMode(false);
     setSelectedMessageIds(new Set());
-  }, []);
+  }, [setSelectionMode, setSelectedMessageIds]);
 
-  const handleToggleSelected = useCallback((id: string): void => {
-    setSelectedMessageIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }, []);
-
-  const handleMainExportClick = useCallback((): void => {
-    handleEnterSelectionMode(messages.map((m) => m.id));
-  }, [messages, handleEnterSelectionMode]);
+  const handleToggleSelected = useCallback(
+    (id: string): void => {
+      setSelectedMessageIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) {
+          next.delete(id);
+        } else {
+          next.add(id);
+        }
+        return next;
+      });
+    },
+    [setSelectedMessageIds],
+  );
 
   const handleStartSelectionExport = useCallback(
     (id: string): void => {
@@ -734,59 +888,12 @@ function ChatPage() {
     [messages, selectedMessageIds],
   );
 
-  const handleExported = useCallback((filename: string): void => {
-    setSuccessMessage(`Saved as "${filename}".`);
-  }, []);
-
-  const applyImportedSession = useCallback((result: ImportResult): void => {
-    pendingScrollToBottomRef.current = true;
-    setMessages(result.messages);
-    setExpandedIds(new Set());
-    setSearchQuery('');
-    setSearchForceExpandedId(null);
-    setCurrentMatchIndex(0);
-    setTotalMatches(0);
-    setMatchCountByMessage(new Map());
-    pendingScrollToMatchRef.current = false;
-    setDiffModePairs(new Set());
-    setSelectionMode(false);
-    setSelectedMessageIds(new Set());
-    setFilters({ ...DEFAULT_FILTERS });
-    setIsFilterSidebarOpen(false);
-    const restoredModel = result.messages.find(
-      (m) => m.role === 'assistant' && m.modelId,
-    )?.modelId;
-    if (restoredModel) {
-      setSelectedModel(restoredModel);
-    }
-    const importedCount = result.messages.length;
-    setSuccessMessage(
-      `Imported ${importedCount} message${importedCount === 1 ? '' : 's'}.`,
-    );
-  }, []);
-
-  const handleImport = useCallback(
-    (result: ImportResult): void => {
-      if (messages.length === 0) {
-        applyImportedSession(result);
-        return;
-      }
-      setPendingImport(result);
+  const handleExported = useCallback(
+    (filename: string): void => {
+      setSuccessMessage(`Saved as "${filename}".`);
     },
-    [messages.length, applyImportedSession],
+    [setSuccessMessage],
   );
-
-  const handleConfirmImport = useCallback((): void => {
-    if (!pendingImport) {
-      return;
-    }
-    applyImportedSession(pendingImport);
-    setPendingImport(null);
-  }, [pendingImport, applyImportedSession]);
-
-  const handleCancelImport = useCallback((): void => {
-    setPendingImport(null);
-  }, []);
 
   const runStreamToMessage = useCallback(
     async (
@@ -799,18 +906,6 @@ function ChatPage() {
       const usageHolder: { usage: TokenUsage | undefined } = {
         usage: undefined,
       };
-      // v0.15.2: per-request flag tracking whether at least one SSE
-      // quota payload was received. The backend now emits the quota
-      // snapshot as the FIRST event, so under normal conditions this
-      // becomes true before the first content chunk arrives. If the
-      // stream is aborted (Stop button) or fails before any event is
-      // delivered, quotaReceived stays false and the finally block
-      // re-issues GET /api/quota through refreshQuota(), so the badge
-      // reflects the server-side truth even when SSE never delivered
-      // it. The flag is scoped to this invocation (per request), so
-      // compare-mode pairs track their quota independently: a stream
-      // that received quota does not trigger a fallback refresh, and
-      // a stream that did not does not block its sibling.
       let quotaReceived = false;
 
       try {
@@ -864,23 +959,12 @@ function ChatPage() {
           );
         });
 
-        // v0.15.2: fallback quota sync. If the stream did not deliver
-        // any quota payload (early abort, network failure, JSON error
-        // before SSE, or a pre-0.15.2 backend that only emitted quota
-        // before [DONE] but the stream failed before reaching it),
-        // pull the authoritative snapshot. This is silent and matches
-        // what a page reload would show. The call is skipped for
-        // successful streams that already received quota as the first
-        // SSE event, so no extra round-trip is paid in the common
-        // case. In compare mode both halves run independently: if
-        // neither delivered quota, two refreshes fire (idempotent,
-        // same final value), which is acceptable.
         if (!quotaReceived) {
           refreshQuota();
         }
       }
     },
-    [applyStreamQuota, refreshQuota],
+    [applyStreamQuota, refreshQuota, setMessages, setErrorMessage],
   );
 
   const handleSend = useCallback(
@@ -1012,6 +1096,11 @@ function ChatPage() {
       compareModelB,
       preferenceBlock,
       runStreamToMessage,
+      setIsStreaming,
+      setMessages,
+      setFilters,
+      setIsFilterSidebarOpen,
+      abortControllerRef,
     ],
   );
 
@@ -1065,17 +1154,11 @@ function ChatPage() {
   }, [renderedMessages]);
 
   const allPlansExpanded =
-    planIds.length > 0 && planIds.every((id) => expandedIds.has(id));
+    planIds.length > 0 &&
+    planIds.every(
+      (id) => expandedIds.has(id) || horizontalExpandedIds.has(id),
+    );
 
-  // Ids of the messages that belong to the last visual row of the feed.
-  // Used by handleToggleCard to decide whether collapsing this card
-  // already reveals its summary naturally (nothing below to push it up).
-  //
-  // The exception only applies to a standalone card: for a compare pair,
-  // collapsing one side does not shrink the row because the other side
-  // keeps the height, so the summary may still be hidden and the
-  // collapse-to-summary scroll is required. Hence, for pair rows the
-  // set is intentionally left empty.
   const lastRowMessageIds = useMemo<Set<string>>(() => {
     if (renderedRows.length === 0) {
       return new Set<string>();
@@ -1087,11 +1170,6 @@ function ChatPage() {
     return new Set<string>(lastRow.sides.map((side) => side.message.id));
   }, [renderedRows]);
 
-  // Resolve a message id to the id that is actually rendered as the
-  // row-level DOM anchor. ComparePairRow emits the anchor on the LEFT
-  // side only, so collapsing the RIGHT card of a pair must fall back to
-  // the pair's first message id. SingleMessageRow emits the anchor on
-  // the message itself, so single messages are returned unchanged.
   const resolveRowAnchorId = useCallback(
     (messageId: string): string => {
       const message = messages.find((m) => m.id === messageId);
@@ -1109,140 +1187,149 @@ function ChatPage() {
     [messages],
   );
 
-  const handleToggleCard = useCallback((id: string): void => {
-    const wasExpanded = expandedIds.has(id);
+  const handleToggleCard = useCallback(
+    (id: string, mode: 'vertical' | 'horizontal' = 'vertical'): void => {
+      const modeIsActive =
+        mode === 'horizontal'
+          ? horizontalExpandedIds.has(id)
+          : expandedIds.has(id);
 
-    // Cancel any pending collapse-scroll from a previous toggle: only
-    // the most recent collapse action drives the follow-up scroll.
-    if (pendingCollapseScrollCancelRef.current) {
-      pendingCollapseScrollCancelRef.current();
-      pendingCollapseScrollCancelRef.current = null;
-    }
-
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
+      if (pendingCollapseScrollCancelRef.current) {
+        pendingCollapseScrollCancelRef.current();
+        pendingCollapseScrollCancelRef.current = null;
       }
-      return next;
-    });
 
-    if (!wasExpanded) {
-      // Expanding: keep the current scroll position untouched.
-      return;
-    }
+      if (mode === 'horizontal') {
+        setHorizontalExpandedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(id)) {
+            next.delete(id);
+          } else {
+            next.add(id);
+          }
+          return next;
+        });
+        setExpandedIds((prev) => {
+          if (!prev.has(id)) {
+            return prev;
+          }
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      } else {
+        setExpandedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(id)) {
+            next.delete(id);
+          } else {
+            next.add(id);
+          }
+          return next;
+        });
+        setHorizontalExpandedIds((prev) => {
+          if (!prev.has(id)) {
+            return prev;
+          }
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
 
-    // A force-expanded (search-driven) card does not visually collapse
-    // on toggle, so there is nothing meaningful to scroll to.
-    if (searchForceExpandedId === id) {
-      return;
-    }
+      // Switching modes keeps the card open. Only the active mode button collapses it.
+      if (!modeIsActive) {
+        return;
+      }
 
-    // Collapsing. If the card is the last visual row, collapsing it
-    // already reveals the summary because there is nothing below to
-    // push it out of view. Skip the forced scroll in that case.
-    if (lastRowMessageIds.has(id)) {
-      return;
-    }
+      if (searchForceExpandedId === id) {
+        return;
+      }
 
-    const container = scrollContainerRef.current;
-    if (!container) {
-      return;
-    }
+      if (lastRowMessageIds.has(id)) {
+        return;
+      }
 
-    // Locate the Summary section of the collapsing card. IdeaCard
-    // renders the `data-summary-id` attribute on the summary wrapper.
-    const summaryEl = container.querySelector<HTMLElement>(
-      `[data-summary-id="${id}"]`,
-    );
-    if (!summaryEl) {
-      return;
-    }
+      const container = scrollContainerRef.current;
+      if (!container) {
+        return;
+      }
 
-    // The DOM has not been re-rendered yet (React batches the state
-    // update), so these measurements reflect the expanded card - i.e.
-    // "the moment of closing". If the summary is already visible, no
-    // forced scroll is needed.
-    const summaryRect = summaryEl.getBoundingClientRect();
-    const containerRect = container.getBoundingClientRect();
-    const summaryVisible =
-      summaryRect.bottom > containerRect.top &&
-      summaryRect.top < containerRect.bottom;
-    if (summaryVisible) {
-      return;
-    }
+      const summaryEl = container.querySelector<HTMLElement>(
+        `[data-summary-id="${id}"]`,
+      );
+      if (!summaryEl) {
+        return;
+      }
 
-    // Resolve the row anchor id. For the right card of a compare pair
-    // the row-level DOM id is rendered on the left side only, so we
-    // must fall back to the first message of the same pair.
-    const anchorMessageId = resolveRowAnchorId(id);
+      const summaryRect = summaryEl.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      const summaryVisible =
+        summaryRect.bottom > containerRect.top &&
+        summaryRect.top < containerRect.bottom;
+      if (summaryVisible) {
+        return;
+      }
 
-    // The card body runs a ~250 ms CSS-grid height transition on
-    // collapse. If that transition is active, wait for it to finish
-    // before starting the smooth scroll; running both motions at once
-    // causes visible jitter in the feed. The delay is set to a full
-    // second (COLLAPSE_SCROLL_DELAY_MS) so the card is fully at rest
-    // before the scroll begins. While the search is active (query
-    // non-empty) the transition is disabled in IdeaCard, so we scroll
-    // on the next animation frame instead.
-    const animationActive = !searchQuery.trim();
-    const delayMs = animationActive ? COLLAPSE_SCROLL_DELAY_MS : 0;
+      const anchorMessageId = resolveRowAnchorId(id);
 
-    if (delayMs === 0) {
-      const rafId = window.requestAnimationFrame(() => {
-        pendingCollapseScrollCancelRef.current = null;
-        const anchorEl = document.getElementById(
-          anchorDomId(anchorMessageId),
-        );
-        if (anchorEl) {
-          anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      });
-      pendingCollapseScrollCancelRef.current = () =>
-        window.cancelAnimationFrame(rafId);
-    } else {
-      const timeoutId = window.setTimeout(() => {
-        pendingCollapseScrollCancelRef.current = null;
-        const anchorEl = document.getElementById(
-          anchorDomId(anchorMessageId),
-        );
-        if (anchorEl) {
-          anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      }, delayMs);
-      pendingCollapseScrollCancelRef.current = () =>
-        window.clearTimeout(timeoutId);
-    }
-  }, [
-    expandedIds,
-    lastRowMessageIds,
-    resolveRowAnchorId,
-    searchForceExpandedId,
-    searchQuery,
-  ]);
+      const animationActive = !searchQuery.trim();
+      const delayMs = animationActive ? COLLAPSE_SCROLL_DELAY_MS : 0;
+
+      if (delayMs === 0) {
+        const rafId = window.requestAnimationFrame(() => {
+          pendingCollapseScrollCancelRef.current = null;
+          const anchorEl = document.getElementById(
+            anchorDomId(anchorMessageId),
+          );
+          if (anchorEl) {
+            anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        });
+        pendingCollapseScrollCancelRef.current = () =>
+          window.cancelAnimationFrame(rafId);
+      } else {
+        const timeoutId = window.setTimeout(() => {
+          pendingCollapseScrollCancelRef.current = null;
+          const anchorEl = document.getElementById(
+            anchorDomId(anchorMessageId),
+          );
+          if (anchorEl) {
+            anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        }, delayMs);
+        pendingCollapseScrollCancelRef.current = () =>
+          window.clearTimeout(timeoutId);
+      }
+    },
+    [
+      expandedIds,
+      horizontalExpandedIds,
+      lastRowMessageIds,
+      resolveRowAnchorId,
+      searchForceExpandedId,
+      searchQuery,
+    ],
+  );
 
   const handleToggleAll = useCallback((): void => {
-    setExpandedIds((prev) => {
-      if (planIds.length === 0) {
-        return prev;
-      }
-      const everyExpanded = planIds.every((id) => prev.has(id));
-      return everyExpanded ? new Set() : new Set(planIds);
-    });
-  }, [planIds]);
+    const everyExpanded =
+      planIds.length > 0 &&
+      planIds.every(
+        (id) => expandedIds.has(id) || horizontalExpandedIds.has(id),
+      );
 
-  const conversationTurns = useMemo(
-    () => {
-      const parsedKinds = new Map<string, ParsedMessageKind>();
-      for (const entry of renderedMessages) {
-        parsedKinds.set(entry.message.id, entry.parsed?.kind ?? null);
-      }
-      return computeConversationTurns(messages, parsedKinds);
-    },
-    [messages, renderedMessages],
-  );
+    setExpandedIds(everyExpanded ? new Set() : new Set(planIds));
+    setHorizontalExpandedIds(new Set());
+  }, [planIds, expandedIds, horizontalExpandedIds]);
+
+  const conversationTurns = useMemo(() => {
+    const parsedKinds = new Map<string, ParsedMessageKind>();
+    for (const entry of renderedMessages) {
+      parsedKinds.set(entry.message.id, entry.parsed?.kind ?? null);
+    }
+    return computeConversationTurns(messages, parsedKinds);
+  }, [messages, renderedMessages]);
 
   const messageToTurnMap = useMemo(
     () => mapMessagesToTurns(conversationTurns),
@@ -1390,7 +1477,6 @@ function ChatPage() {
   }, [messages, turnInfoByMessage]);
 
   const filtersActive = isFiltersActive(filters);
-  const activeFilterCount = countActiveFilters(filters);
 
   const visibleTurnIds = useMemo<Set<string> | null>(() => {
     if (!filtersActive) {
@@ -1453,8 +1539,6 @@ function ChatPage() {
       ? visibleTurnIds.size
       : conversationTurns.length;
 
-  // Search no longer participates in filtering: matches are highlighted
-  // in place. visibleRows only reflects FilterSidebar visibility.
   const visibleRows = useMemo(() => {
     let rows = renderedRows;
     if (visibleMessageIds !== null) {
@@ -1465,12 +1549,6 @@ function ChatPage() {
     return rows;
   }, [renderedRows, visibleMessageIds]);
 
-  // Track whether the feed currently has enough content to scroll. The
-  // useScrolledUp hook only observes scroll events, so it cannot detect
-  // content shrinking (deletions, filters) or the absence of a
-  // scrollbar. feedHasOverflow is the authoritative source for "can the
-  // user scroll at all". Deps on messages / visibleRows cover all
-  // content-driven changes; ResizeObserver covers viewport changes.
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) {
@@ -1489,25 +1567,6 @@ function ChatPage() {
     };
   }, [messages, visibleRows]);
 
-  // --- Search session effects (part 2) ----------------------------------
-  //
-  // Effects 2, 3 and 4 are declared HERE, after visibleRows is computed,
-  // because their dependency arrays reference that memo. Declaring them
-  // above the `const visibleRows = useMemo(...)` line would hit the
-  // const declaration's temporal dead zone and throw a ReferenceError
-  // ("Cannot access 'visibleRows' before initialization") at render
-  // time. Effect 1 (query reset) is declared earlier and does not need
-  // visibleRows, so it lives with the search state block.
-
-  // Effect 2: recompute match counts from the DOM. The DOM is the
-  // single source of truth: marks are emitted by HighlightedText and
-  // rehypeSearchHighlight, and every visible message contributes its
-  // marks in document order.
-  //
-  // Deliberately NOT depending on currentMatchIndex or expandedIds:
-  // depending on them would cause a render loop (the effect sets
-  // currentMatchIndex, which would re-trigger it). visibleRows and
-  // searchQuery are the only inputs that can change the set of marks.
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     if (!container || !searchQuery.trim()) {
@@ -1533,9 +1592,6 @@ function ChatPage() {
     );
   }, [visibleRows, searchQuery]);
 
-  // Effect 3: apply the current-match CSS class to the mark at the
-  // current index. Uses useLayoutEffect so the class is on the DOM
-  // before the browser paints.
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) {
@@ -1556,13 +1612,6 @@ function ChatPage() {
     }
   }, [currentMatchIndex, totalMatches, searchQuery, visibleRows]);
 
-  // Effect 4: perform the deferred smooth scroll after the search
-  // navigator commits a new match index or forces a new card to expand.
-  // Runs after Effect 3, so the current-match class is already on the
-  // correct mark and scrollIntoView targets the final layout (the
-  // expanded card has already been rendered by this point because
-  // IdeaCard is a child component and its DOM updates before parent
-  // layout effects run).
   useLayoutEffect(() => {
     if (!pendingScrollToMatchRef.current) {
       return;
@@ -1591,13 +1640,6 @@ function ChatPage() {
     searchQuery,
   ]);
 
-  // --- End search session effects (part 2) ------------------------------
-
-  // --- Search match aggregation per anchor -----------------------------
-
-  // Map anchorDomId(messageId) -> messageId, so each NavAnchor can be
-  // mapped back to the underlying message and, through that, to its
-  // conversation turn.
   const anchorMessageIdMap = useMemo<Map<string, string>>(() => {
     const map = new Map<string, string>();
     for (const message of messages) {
@@ -1616,8 +1658,6 @@ function ChatPage() {
     }
     return map;
   }, [matchCountByMessage, messageToTurnMap]);
-
-  // --- End search match aggregation per anchor -------------------------
 
   const handleRegenerate = useCallback(
     async (assistantId: string): Promise<void> => {
@@ -1682,6 +1722,9 @@ function ChatPage() {
       selectedModel,
       preferenceBlock,
       runStreamToMessage,
+      setIsStreaming,
+      setMessages,
+      abortControllerRef,
     ],
   );
 
@@ -1750,7 +1793,16 @@ function ChatPage() {
         setIsStreaming(false);
       }
     },
-    [messages, systemPrompt, selectedModel, preferenceBlock, runStreamToMessage],
+    [
+      messages,
+      systemPrompt,
+      selectedModel,
+      preferenceBlock,
+      runStreamToMessage,
+      setIsStreaming,
+      setMessages,
+      abortControllerRef,
+    ],
   );
 
   const handleEditMessage = useCallback(
@@ -1850,6 +1902,9 @@ function ChatPage() {
       compareModelB,
       preferenceBlock,
       runStreamToMessage,
+      setIsStreaming,
+      setMessages,
+      abortControllerRef,
     ],
   );
 
@@ -1876,8 +1931,95 @@ function ChatPage() {
 
   const navRailVisible = navAnchors.length > 1 && !selectionMode;
 
-  // Per-anchor match counts, resolved from the per-turn map through the
-  // anchor -> message -> turn chain.
+  // --- Nav rail windowing (v0.17.6) -------------------------------------
+  // Number of anchors currently in the anchor list. When it exceeds
+  // RAIL_WINDOW_SIZE the rail switches into windowed mode: only a
+  // sliding window of RAIL_WINDOW_SIZE anchors is rendered, plus up
+  // and down arrows above and below the marker list.
+  const activeAnchorIdx = useMemo(() => {
+    if (activeAnchorId === null) {
+      return -1;
+    }
+    return navAnchors.findIndex((anchor) => anchor.id === activeAnchorId);
+  }, [activeAnchorId, navAnchors]);
+
+  const totalAnchors = navAnchors.length;
+  const isRailWindowed = totalAnchors > RAIL_WINDOW_SIZE;
+  const maxRailWindowStart = Math.max(0, totalAnchors - RAIL_WINDOW_SIZE);
+
+  // Recenter the window on the active anchor whenever the active exits
+  // the currently visible slice. Manual arrow navigation does not
+  // change the active anchor, so this effect does NOT fire on manual
+  // window slides (railWindowStart is not in the deps). The user can
+  // therefore browse hidden anchors until the feed itself is scrolled.
+  useLayoutEffect(() => {
+    setRailWindowStart((prev) => {
+      const clamped = Math.min(prev, maxRailWindowStart);
+      if (activeAnchorIdx < 0) {
+        return clamped;
+      }
+      if (!isRailWindowed) {
+        return 0;
+      }
+      if (
+        activeAnchorIdx < clamped ||
+        activeAnchorIdx >= clamped + RAIL_WINDOW_SIZE
+      ) {
+        return Math.max(
+          0,
+          Math.min(
+            activeAnchorIdx - RAIL_ACTIVE_RADIUS,
+            maxRailWindowStart,
+          ),
+        );
+      }
+      return clamped;
+    });
+  }, [activeAnchorIdx, isRailWindowed, maxRailWindowStart]);
+
+  const effectiveRailWindowStart = Math.min(
+    railWindowStart,
+    maxRailWindowStart,
+  );
+
+  // When the rail is not windowed, return the original navAnchors
+  // reference (not a slice) so memoized children keep skipping
+  // re-renders. When windowed, return a fresh slice for the current
+  // window.
+  const visibleAnchors = useMemo(() => {
+    if (!isRailWindowed) {
+      return navAnchors;
+    }
+    return navAnchors.slice(
+      effectiveRailWindowStart,
+      effectiveRailWindowStart + RAIL_WINDOW_SIZE,
+    );
+  }, [navAnchors, isRailWindowed, effectiveRailWindowStart]);
+
+  const hasHiddenAbove = isRailWindowed && effectiveRailWindowStart > 0;
+  const hasHiddenBelow =
+    isRailWindowed &&
+    effectiveRailWindowStart + RAIL_WINDOW_SIZE < totalAnchors;
+
+  const handleRailScrollUp = useCallback((): void => {
+    setRailWindowStart((prev) =>
+      Math.max(
+        0,
+        Math.min(prev, maxRailWindowStart) - RAIL_SCROLL_STEP,
+      ),
+    );
+  }, [maxRailWindowStart]);
+
+  const handleRailScrollDown = useCallback((): void => {
+    setRailWindowStart((prev) =>
+      Math.min(
+        maxRailWindowStart,
+        Math.min(prev, maxRailWindowStart) + RAIL_SCROLL_STEP,
+      ),
+    );
+  }, [maxRailWindowStart]);
+  // --- End nav rail windowing -------------------------------------------
+
   const matchCountByAnchor = useMemo<Map<string, number>>(() => {
     const map = new Map<string, number>();
     for (const anchor of navAnchors) {
@@ -1890,75 +2032,164 @@ function ChatPage() {
     return map;
   }, [navAnchors, anchorMessageIdMap, messageToTurnMap, matchCountByTurn]);
 
+  // Sum of matches on hidden anchors above / below the current
+  // window. Recomputed when the visible slice, the match map, or the
+  // anchor list changes, so the aggregate badge stays in sync as the
+  // user slides the rail or edits the search query.
+  const hiddenAboveMatchCount = useMemo(() => {
+    if (!isRailWindowed) {
+      return 0;
+    }
+    let total = 0;
+    for (let i = 0; i < effectiveRailWindowStart; i += 1) {
+      total += matchCountByAnchor.get(navAnchors[i].id) ?? 0;
+    }
+    return total;
+  }, [
+    isRailWindowed,
+    effectiveRailWindowStart,
+    navAnchors,
+    matchCountByAnchor,
+  ]);
+
+  const hiddenBelowMatchCount = useMemo(() => {
+    if (!isRailWindowed) {
+      return 0;
+    }
+    const startIdx = effectiveRailWindowStart + RAIL_WINDOW_SIZE;
+    let total = 0;
+    for (let i = startIdx; i < totalAnchors; i += 1) {
+      total += matchCountByAnchor.get(navAnchors[i].id) ?? 0;
+    }
+    return total;
+  }, [
+    isRailWindowed,
+    effectiveRailWindowStart,
+    navAnchors,
+    matchCountByAnchor,
+    totalAnchors,
+  ]);
+
   const shouldShowMatchBar =
     searchQuery.trim().length > 0 && totalMatches > 0 && navRailVisible;
 
   // --- End navigation rail -----------------------------------------------
-
-  const handleCompareModeChange = useCallback(
-    (_event: ChangeEvent<HTMLInputElement>, checked: boolean): void => {
-      setCompareMode(checked);
-    },
-    [],
-  );
-
-  const sessionStats = useMemo<SessionStats | null>(() => {
-    const withMetrics = messages.filter(
-      (m) => m.role === 'assistant' && !m.isStreaming && m.metrics,
-    );
-    if (withMetrics.length === 0) {
-      return null;
-    }
-
-    let totalLatency = 0;
-    let totalTokens = 0;
-    let likedCount = 0;
-    let dislikedCount = 0;
-
-    for (const m of withMetrics) {
-      const metrics = m.metrics;
-      if (!metrics) {
-        continue;
-      }
-      totalLatency += metrics.latencyMs;
-      totalTokens += metrics.totalTokens;
-      if (m.feedback === 'saved') {
-        likedCount += 1;
-      } else if (m.feedback === 'dismissed') {
-        dislikedCount += 1;
-      }
-    }
-
-    return {
-      avgLatencyMs: Math.round(totalLatency / withMetrics.length),
-      totalTokens,
-      likedCount,
-      dislikedCount,
-      ratedCount: likedCount + dislikedCount,
-    };
-  }, [messages]);
 
   const canClearHistory = messages.length > 0 && !isStreaming;
 
   const pendingImportCount = pendingImport?.messages.length ?? 0;
   const pendingImportIsMarkdown = pendingImport?.fidelity === 'markdown';
 
-  // The FAB must be hidden whenever the feed cannot scroll, regardless
-  // of any stale isScrolledUp state left behind by a deletion or by an
-  // initial render with an empty session.
   const showScrollToBottom =
     isScrolledUp && feedHasOverflow && messages.length > 0;
 
-  // v0.15.1: model options for the selectors. getAllModels() returns a
-  // cached snapshot (rebuilt only when registerDynamicModels marks the
-  // registry dirty), so calling it here on every render is cheap and
-  // returns a stable reference between mutations.
-  //
-  // Reactivity comes from useOpenRouterModels() above: its internal
-  // setState re-renders ChatPage when the fetch completes, and this
-  // re-render is the trigger that makes getAllModels() return the
-  // extended list.
   const modelOptions = getAllModels();
+
+  const renderModelValue = (value: string) => {
+    const label = getModelLabel(value);
+    return (
+      <Tooltip title={label} placement="top" enterDelay={500}>
+        <Typography
+          variant="body2"
+          component="span"
+          sx={{
+            display: 'block',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            width: '100%',
+            textAlign: 'left',
+          }}
+        >
+          {label}
+        </Typography>
+      </Tooltip>
+    );
+  };
+
+  // Shared menu positioning for the three model Selects. The menu's
+  // top-left corner is aligned to the Select's bottom-right corner, so
+  // the dropdown opens diagonally down-right and never covers the
+  // Select trigger. MUI auto-flips the menu if the chosen diagonal
+  // would overflow the viewport.
+  const modelSelectSurfaceSx = {
+    maxWidth: 290,
+    minWidth: 150,
+    width: '100%',
+    boxSizing: 'border-box',
+    '& .MuiInputLabel-root': {
+      color: 'rgba(226, 238, 250, 0.76)',
+    },
+    '& .MuiInputLabel-root.Mui-focused': {
+      color: '#b9dcf8',
+    },
+    '& .MuiOutlinedInput-root': {
+      color: '#f5f8fc',
+      background:
+        'linear-gradient(112deg, rgba(34, 61, 91, 0.88) 0%, rgba(9, 35, 65, 0.94) 100%)',
+      borderRadius: '8px',
+      boxShadow: 'none',
+      overflow: 'hidden',
+      '& .MuiOutlinedInput-notchedOutline': {
+        borderColor: 'rgba(151, 190, 226, 0.42)',
+      },
+      '&:hover .MuiOutlinedInput-notchedOutline': {
+        borderColor: 'rgba(191, 220, 244, 0.72)',
+      },
+      '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+        borderColor: '#91d9f2',
+        borderWidth: '1px',
+      },
+      '&.Mui-disabled': {
+        color: 'rgba(230, 239, 249, 0.48)',
+      },
+    },
+  };
+
+  const modelQuotaSurfaceSx = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    width: 'fit-content',
+    maxWidth: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
+    overflow: 'hidden',
+    border: '1px solid rgba(115, 190, 190, 0.44)',
+    borderRadius: '80px',
+    background:
+      'linear-gradient(110deg, rgba(5, 48, 65, 0.82) 0%, rgba(5, 39, 61, 0.9) 100%)',
+    boxShadow: 'none',
+  };
+
+  const modelSelectMenuProps = {
+    anchorOrigin: { vertical: 'bottom', horizontal: 'right' } as const,
+    transformOrigin: { vertical: 'top', horizontal: 'left' } as const,
+    slotProps: {
+      paper: {
+        sx: {
+          mt: 0.5,
+          color: '#f5f8fc',
+          border: '1px solid rgba(151, 190, 226, 0.38)',
+          borderRadius: '8px',
+          background:
+            'linear-gradient(112deg, rgba(25, 49, 76, 0.98) 0%, rgba(5, 29, 55, 0.99) 100%)',
+          boxShadow: '0 8px 24px rgba(0, 10, 26, 0.42)',
+          '& .MuiMenuItem-root': {
+            color: '#edf5fc',
+          },
+          '& .MuiMenuItem-root:hover': {
+            backgroundColor: 'rgba(142, 189, 231, 0.14)',
+          },
+          '& .MuiMenuItem-root.Mui-selected': {
+            backgroundColor: 'rgba(111, 166, 217, 0.24)',
+          },
+          '& .MuiMenuItem-root.Mui-selected:hover': {
+            backgroundColor: 'rgba(132, 185, 233, 0.3)',
+          },
+        },
+      },
+    },
+  };
 
   return (
     <>
@@ -1981,15 +2212,25 @@ function ChatPage() {
         >
           {shouldShowMatchBar ? (
             <SearchMatchBar
-              anchors={navAnchors}
+              anchors={visibleAnchors}
               matchCountByAnchor={matchCountByAnchor}
+              showArrows={isRailWindowed}
+              hasHiddenAbove={hasHiddenAbove}
+              hasHiddenBelow={hasHiddenBelow}
+              hiddenAboveMatchCount={hiddenAboveMatchCount}
+              hiddenBelowMatchCount={hiddenBelowMatchCount}
             />
           ) : null}
           <ChatNavRail
-            anchors={navAnchors}
+            anchors={visibleAnchors}
             activeId={activeAnchorId}
             onNavigate={handleNavigateAnchor}
             visible={true}
+            showArrows={isRailWindowed}
+            hasHiddenAbove={hasHiddenAbove}
+            hasHiddenBelow={hasHiddenBelow}
+            onScrollUp={handleRailScrollUp}
+            onScrollDown={handleRailScrollDown}
           />
         </Box>
       ) : null}
@@ -1998,6 +2239,8 @@ function ChatPage() {
           display: 'flex',
           height: '100%',
           minHeight: 0,
+          width: '100%',
+          flex: 1,
         }}
       >
         <FilterSidebar
@@ -2011,72 +2254,130 @@ function ChatPage() {
           tokenMarks={tokenMarks}
           latencyMarks={latencyMarks}
         />
+
+        {/* Left Sidebar Area */}
         <Box
           sx={{
-            flex: 1,
-            minWidth: 0,
-            height: '100%',
-            minHeight: 0,
+            flex: '0 0 clamp(200px, calc(50vw - 450px), 320px)',
+            maxWidth: 320,
+            minWidth: 200,
+            display: 'none',
+            '@media (min-width: 1300px)': {
+              display: 'flex',
+            },
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            pt: 2,
+            pb: 3.5,
+            boxSizing: 'border-box',
           }}
         >
-          <Container
-            maxWidth="md"
-            sx={{
-              height: '100%',
-              display: 'flex',
-              flexDirection: 'column',
-              py: 2,
-              gap: 2,
-            }}
-          >
+          {/* Top of left sidebar */}
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, px: 2 }}>
+            <SearchInput
+              value={searchQuery}
+              onChange={setSearchQuery}
+              currentIndex={currentMatchIndex}
+              totalMatches={totalMatches}
+              onPrev={handlePrevMatch}
+              onNext={handleNextMatch}
+            />
             <Box
               sx={{
                 display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 2,
-                flexWrap: 'wrap',
+                flexDirection: 'column',
+                gap: 1,
+                alignItems: 'flex-start',
               }}
             >
-              <Typography variant="h5" component="h1" sx={{ fontWeight: 600 }}>
-                AI Project Architect
-              </Typography>
-
               <Box
                 sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1.5,
-                  flexWrap: 'wrap',
+                  width: 36,
+                  height: 34,
+                  overflow: 'hidden',
+                  borderRadius: '4px',
+                  transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+                  '&:hover, &:has(.sidebar-action-button:focus-visible)': { width: 164 },
+                  '& .sidebar-action-label': {
+                    display: 'inline-block',
+                    maxWidth: 0,
+                    opacity: 0,
+                    overflow: 'hidden',
+                    whiteSpace: 'nowrap',
+                    marginLeft: 0,
+                    transition: 'max-width 220ms ease, opacity 160ms ease, margin-left 180ms ease',
+                  },
+                  '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label': {
+                    maxWidth: 124,
+                    opacity: 1,
+                    marginLeft: '6px',
+                  },
                 }}
               >
-                <SearchInput
-                  value={searchQuery}
-                  onChange={setSearchQuery}
-                  currentIndex={currentMatchIndex}
-                  totalMatches={totalMatches}
-                  onPrev={handlePrevMatch}
-                  onNext={handleNextMatch}
-                />
-
-                <Tooltip title="Toggle filters">
-                  <span>
-                    <Badge badgeContent={activeFilterCount} color="primary">
-                      <IconButton
-                        size="small"
-                        onClick={handleToggleFilters}
-                        aria-label="Toggle filters"
-                        aria-expanded={isFilterSidebarOpen}
-                        disabled={isStreaming || messages.length === 0}
-                      >
-                        <FilterListIcon fontSize="small" />
-                      </IconButton>
-                    </Badge>
-                  </span>
-                </Tooltip>
-
-                {planIds.length > 0 ? (
+                <Button
+                  className="sidebar-action-button"
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  startIcon={<DeleteOutlinedIcon />}
+                  onClick={handleOpenClearDialog}
+                  disabled={!canClearHistory}
+                  aria-label="Clear history"
+                  sx={{
+                    width: '100%',
+                    minWidth: 36,
+                    height: 34,
+                    px: 1,
+                    justifyContent: 'flex-start',
+                    borderColor: 'rgba(255, 111, 118, 0.72)',
+                    color: '#ff777e',
+                    backgroundColor: 'rgba(12, 34, 58, 0.2)',
+                    borderRadius: '4px',
+                    '&:hover': {
+                      borderColor: '#ff8b91',
+                      backgroundColor: 'rgba(255, 105, 115, 0.12)',
+                    },
+                    '&.Mui-disabled': {
+                      borderColor: 'rgba(255, 111, 118, 0.24)',
+                      color: 'rgba(255, 130, 138, 0.42)',
+                    },
+                    '& .MuiButton-startIcon': {
+                      ml: 0,
+                      mr: 0,
+                      flexShrink: 0,
+                    },
+                  }}
+                >
+                  <Box component="span" className="sidebar-action-label">
+                    Clear history
+                  </Box>
+                </Button>
+              </Box>
+              {planIds.length > 0 ? (
+                <Box
+                  sx={{
+                    width: 36,
+                    height: 34,
+                    overflow: 'hidden',
+                    borderRadius: '4px',
+                    transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+                    '&:hover, &:has(.sidebar-action-button:focus-visible)': { width: 138 },
+                    '& .sidebar-action-label': {
+                      display: 'inline-block',
+                      maxWidth: 0,
+                      opacity: 0,
+                      overflow: 'hidden',
+                      whiteSpace: 'nowrap',
+                      transition: 'max-width 220ms ease, opacity 160ms ease',
+                    },
+                    '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label': {
+                      maxWidth: 100,
+                      opacity: 1,
+                    },
+                  }}
+                >
                   <Button
+                    className="sidebar-action-button"
                     size="small"
                     variant="outlined"
                     startIcon={
@@ -2084,450 +2385,585 @@ function ChatPage() {
                     }
                     onClick={handleToggleAll}
                     disabled={isStreaming}
+                    aria-label={allPlansExpanded ? 'Collapse all' : 'Expand all'}
+                    sx={{
+                      width: '100%',
+                      minWidth: 36,
+                      height: 34,
+                      px: 1,
+                      justifyContent: 'flex-start',
+                      borderColor: 'rgba(154, 190, 224, 0.72)',
+                      color: '#a9c8e8',
+                      backgroundColor: 'rgba(12, 34, 58, 0.2)',
+                      borderRadius: '4px',
+                      '&:hover': {
+                        borderColor: '#c0ddf8',
+                        backgroundColor: 'rgba(127, 180, 226, 0.12)',
+                      },
+                      '&.Mui-disabled': {
+                        borderColor: 'rgba(154, 190, 224, 0.24)',
+                        color: 'rgba(169, 200, 232, 0.42)',
+                      },
+                      '& .MuiButton-startIcon': {
+                        ml: 0,
+                        mr: 0,
+                        flexShrink: 0,
+                      },
+                    }}
                   >
-                    {allPlansExpanded ? 'Collapse all' : 'Expand all'}
+                    <Box component="span" className="sidebar-action-label">
+                      {allPlansExpanded ? 'Collapse all' : 'Expand all'}
+                    </Box>
                   </Button>
-                ) : null}
-
-                <FormControlLabel
-                  control={
-                    <Switch
-                      size="small"
-                      checked={compareMode}
-                      onChange={handleCompareModeChange}
-                      disabled={isStreaming}
-                    />
-                  }
-                  label="Compare"
-                />
-
-                {compareMode ? (
-                  <>
-                    <FormControl size="small" sx={{ minWidth: 200 }}>
-                      <InputLabel id="compare-model-a-label">Model A</InputLabel>
-                      <Select
-                        labelId="compare-model-a-label"
-                        id="compare-model-a-select"
-                        value={compareModelA}
-                        label="Model A"
-                        onChange={(event) => setCompareModelA(event.target.value)}
-                        disabled={isStreaming}
-                      >
-                        {modelOptions.map((option) => (
-                          <MenuItem key={option.value} value={option.value}>
-                            {option.label}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-
-                    <FormControl size="small" sx={{ minWidth: 200 }}>
-                      <InputLabel id="compare-model-b-label">Model B</InputLabel>
-                      <Select
-                        labelId="compare-model-b-label"
-                        id="compare-model-b-select"
-                        value={compareModelB}
-                        label="Model B"
-                        onChange={(event) => setCompareModelB(event.target.value)}
-                        disabled={isStreaming}
-                      >
-                        {modelOptions.map((option) => (
-                          <MenuItem key={option.value} value={option.value}>
-                            {option.label}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-
-                    <ModelQuotaBadge
-                      model={compareModelA}
-                      label={getModelLabel(compareModelA)}
-                      remaining={quota?.remaining[compareModelA] ?? null}
-                      limit={quota?.limits[compareModelA] ?? null}
-                      allQuotas={allQuotaEntries}
-                    />
-
-                    <ModelQuotaBadge
-                      model={compareModelB}
-                      label={getModelLabel(compareModelB)}
-                      remaining={quota?.remaining[compareModelB] ?? null}
-                      limit={quota?.limits[compareModelB] ?? null}
-                      allQuotas={allQuotaEntries}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <FormControl size="small" sx={{ minWidth: 240 }}>
-                      <InputLabel id="model-select-label">Model</InputLabel>
-                      <Select
-                        labelId="model-select-label"
-                        id="model-select"
-                        value={selectedModel}
-                        label="Model"
-                        onChange={handleModelChange}
-                        disabled={isStreaming}
-                      >
-                        {modelOptions.map((option) => (
-                          <MenuItem key={option.value} value={option.value}>
-                            {option.label}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-
-                    <ModelQuotaBadge
-                      model={selectedModel}
-                      label={getModelLabel(selectedModel)}
-                      remaining={quota?.remaining[selectedModel] ?? null}
-                      limit={quota?.limits[selectedModel] ?? null}
-                      allQuotas={allQuotaEntries}
-                    />
-                  </>
-                )}
-
-                {isStreaming ? (
-                  <Button
-                    size="small"
-                    variant="contained"
-                    color="error"
-                    startIcon={<StopCircleOutlinedIcon />}
-                    onClick={handleStop}
-                    aria-label="Stop generating response"
-                  >
-                    Stop
-                  </Button>
-                ) : null}
-
-                <Tooltip
-                  title={
-                    lastPlanMermaidCode
-                      ? 'View architecture diagram'
-                      : 'No plan available to visualize'
-                  }
-                >
-                  <span>
-                    <IconButton
-                      size="small"
-                      onClick={handleOpenMermaidDialog}
-                      aria-label="View architecture diagram"
-                      disabled={isStreaming || lastPlanMermaidCode === null}
-                    >
-                      <AccountTreeOutlinedIcon fontSize="small" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-
-                <Tooltip title="Export">
-                  <span>
-                    <IconButton
-                      size="small"
-                      onClick={handleMainExportClick}
-                      aria-label="Start export selection"
-                      disabled={isStreaming || messages.length === 0}
-                    >
-                      <DownloadOutlinedIcon fontSize="small" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-
-                <ImportMenu
-                  disabled={isStreaming}
-                  onImport={handleImport}
-                  onImportError={setErrorMessage}
-                />
-
-                <Tooltip title="System prompt">
-                  <span>
-                    <IconButton
-                      size="small"
-                      onClick={handleOpenPromptDialog}
-                      aria-label="Open system prompt settings"
-                      disabled={isStreaming}
-                    >
-                      <TuneIcon fontSize="small" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="error"
-                  startIcon={<DeleteOutlinedIcon />}
-                  onClick={handleOpenClearDialog}
-                  disabled={!canClearHistory}
-                >
-                  Clear history
-                </Button>
-              </Box>
+                </Box>
+              ) : null}
             </Box>
+          </Box>
 
-            <Alert
-              severity="info"
-              icon={<LockOutlinedIcon fontSize="small" />}
-              variant="outlined"
-              sx={{ py: 0.25 }}
-            >
-              Your data is stored only in this browser tab.
-            </Alert>
-
-            {sessionStats ? (
-              <SessionDashboard
-                stats={sessionStats}
-                personalized={preferenceProfile.ready}
-              />
-            ) : null}
-
-            <Paper
-              ref={scrollContainerRef}
-              elevation={0}
-              variant="outlined"
+          {/* Bottom of left sidebar */}
+          <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1, px: 2 }}>
+            <Box
               sx={{
-                flex: 1,
-                minHeight: 0,
-                overflowY: 'auto',
-                p: 2,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 2,
-                bgcolor: 'background.default',
+                gap: 1.5,
+                flex: 1,
+                minWidth: 0,
               }}
             >
-              {messages.length === 0 ? (
-                <Box
-                  sx={{
-                    flex: 1,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    textAlign: 'center',
-                    px: 2,
-                  }}
-                >
-                  <Typography variant="body1" color="text.secondary">
-                    Describe your project idea to receive a structured development
-                    plan, or ask a technical question.
-                  </Typography>
-                </Box>
-              ) : visibleRows.length === 0 ? (
-                <Box
-                  sx={{
-                    flex: 1,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    textAlign: 'center',
-                    px: 2,
-                  }}
-                >
-                  <Typography variant="body1" color="text.secondary">
-                    No messages match your filters.
-                  </Typography>
-                </Box>
-              ) : (
-                visibleRows.map((row) => {
-                  if (row.sides.length === 1) {
-                    const messageId = row.sides[0].message.id;
-                    return (
-                      <SingleMessageRow
-                        key={row.key}
-                        side={row.sides[0]}
-                        query={searchQuery}
-                        expandedIds={expandedIds}
-                        onToggleCard={handleToggleCard}
-                        onDelete={handleDeleteMessage}
-                        onCopy={handleCopyMessage}
-                        onFeedback={handleMessageFeedback}
-                        selectionMode={selectionMode}
-                        selected={selectedMessageIds.has(messageId)}
-                        onToggleSelected={handleToggleSelected}
-                        onStartSelectionExport={handleStartSelectionExport}
-                        hasPair={computeHasPair(row.sides[0].message)}
-                        onRegenerate={handleRegenerate}
-                        onRetryOrphanedUser={handleRetryOrphanedUser}
-                        onEditMessage={handleEditMessage}
-                        anyStreaming={isStreaming}
-                        forceExpanded={messageId === searchForceExpandedId}
-                        matchCount={
-                          matchCountByMessage.get(messageId) ?? 0
-                        }
+              {compareMode ? (
+                <>
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      justifyContent: 'flex-start',
+                      alignItems: 'center',
+                      gap: 1,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <Box sx={modelQuotaSurfaceSx}>
+                      <ModelQuotaBadge
+                        model={compareModelA}
+                        label={getModelLabel(compareModelA)}
+                        remaining={quota?.remaining[compareModelA] ?? null}
+                        limit={quota?.limits[compareModelA] ?? null}
+                        allQuotas={allQuotaEntries}
                       />
-                    );
-                  }
-
-                  const left = row.sides[0];
-                  const right = row.sides[1] ?? row.sides[0];
-                  const pairId =
-                    left.message.comparePairId ??
-                    right.message.comparePairId ??
-                    row.key;
-
-                  return (
-                    <ComparePairRow
-                      key={row.key}
-                      left={left}
-                      right={right}
-                      query={searchQuery}
-                      expandedIds={expandedIds}
-                      onToggleCard={handleToggleCard}
-                      onDelete={handleDeleteMessage}
-                      onCopy={handleCopyMessage}
-                      onFeedback={handleMessageFeedback}
-                      selectionMode={selectionMode}
-                      leftSelected={selectedMessageIds.has(left.message.id)}
-                      rightSelected={selectedMessageIds.has(right.message.id)}
-                      onToggleSelected={handleToggleSelected}
-                      onStartSelectionExport={handleStartSelectionExport}
-                      diffModeEnabled={diffModePairs.has(pairId)}
-                      onToggleDiffMode={handleToggleDiffMode}
-                      leftHasPair={computeHasPair(left.message)}
-                      rightHasPair={computeHasPair(right.message)}
-                      onRegenerate={handleRegenerate}
-                      onRetryOrphanedUser={handleRetryOrphanedUser}
-                      onEditMessage={handleEditMessage}
-                      anyStreaming={isStreaming}
-                      leftForceExpanded={
-                        left.message.id === searchForceExpandedId
-                      }
-                      rightForceExpanded={
-                        right.message.id === searchForceExpandedId
-                      }
-                      leftMatchCount={
-                        matchCountByMessage.get(left.message.id) ?? 0
-                      }
-                      rightMatchCount={
-                        matchCountByMessage.get(right.message.id) ?? 0
-                      }
-                    />
-                  );
-                })
+                    </Box>
+                    <Box sx={modelQuotaSurfaceSx}>
+                      <ModelQuotaBadge
+                        model={compareModelB}
+                        label={getModelLabel(compareModelB)}
+                        remaining={quota?.remaining[compareModelB] ?? null}
+                        limit={quota?.limits[compareModelB] ?? null}
+                        allQuotas={allQuotaEntries}
+                      />
+                    </Box>
+                  </Box>
+                  <FormControl size="small" sx={modelSelectSurfaceSx}>
+                    <InputLabel id="compare-model-a-label">Model A</InputLabel>
+                    <Select
+                      labelId="compare-model-a-label"
+                      id="compare-model-a-select"
+                      value={compareModelA}
+                      label="Model A"
+                      onChange={(event) => setCompareModelA(event.target.value)}
+                      disabled={isStreaming}
+                      MenuProps={modelSelectMenuProps}
+                      renderValue={renderModelValue}
+                    >
+                      {modelOptions.map((option) => (
+                        <MenuItem key={option.value} value={option.value}>
+                          {option.label}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                  <FormControl
+                    size="small"
+                    sx={{ ...modelSelectSurfaceSx, mt: 1 }}
+                  >
+                    <InputLabel id="compare-model-b-label">Model B</InputLabel>
+                    <Select
+                      labelId="compare-model-b-label"
+                      id="compare-model-b-select"
+                      value={compareModelB}
+                      label="Model B"
+                      onChange={(event) => setCompareModelB(event.target.value)}
+                      disabled={isStreaming}
+                      MenuProps={modelSelectMenuProps}
+                      renderValue={renderModelValue}
+                    >
+                      {modelOptions.map((option) => (
+                        <MenuItem key={option.value} value={option.value}>
+                          {option.label}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </>
+              ) : (
+                <>
+                  <Box sx={{ display: 'flex', justifyContent: 'flex-start' }}>
+                    <Box sx={modelQuotaSurfaceSx}>
+                      <ModelQuotaBadge
+                        model={selectedModel}
+                        label={getModelLabel(selectedModel)}
+                        remaining={quota?.remaining[selectedModel] ?? null}
+                        limit={quota?.limits[selectedModel] ?? null}
+                        allQuotas={allQuotaEntries}
+                      />
+                    </Box>
+                  </Box>
+                  <FormControl
+                    size="small"
+                    sx={{ ...modelSelectSurfaceSx, mt: 1 }}
+                  >
+                    <InputLabel id="model-select-label">Model</InputLabel>
+                    <Select
+                      labelId="model-select-label"
+                      id="model-select"
+                      value={selectedModel}
+                      label="Model"
+                      onChange={handleModelChange}
+                      disabled={isStreaming}
+                      MenuProps={modelSelectMenuProps}
+                      renderValue={renderModelValue}
+                    >
+                      {modelOptions.map((option) => (
+                        <MenuItem key={option.value} value={option.value}>
+                          {option.label}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                </>
               )}
-            </Paper>
+            </Box>
+            <Box sx={{ pb: 0 }}>
+              <Tooltip title="Compare models">
+                <IconButton
+                  color={compareMode ? 'primary' : 'default'}
+                  onClick={() => setCompareMode(!compareMode)}
+                  disabled={isStreaming}
+                  aria-label="Toggle compare mode"
+                >
+                  <CallSplitIcon />
+                </IconButton>
+              </Tooltip>
+            </Box>
+          </Box>
+        </Box>
 
-            {selectionMode ? (
+        {/* Right Area */}
+        <Box
+          sx={{
+            flex: '1 1 0%',
+            minWidth: 0,
+            height: '100%',
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          {/* Feed Area */}
+          <Box
+            ref={scrollContainerRef}
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              overflowX: 'hidden',
+              width: '100%',
+              display: 'flex',
+            }}
+          >
+            <Box
+              sx={{
+                flex: '1 0 0%',
+                display: 'flex',
+                justifyContent: 'center',
+                minWidth: 0,
+                '@media (min-width: 1300px)': {
+                  flex: '1 0 900px',
+                  minWidth: 900,
+                },
+              }}
+            >
               <Box
                 sx={{
+                  width: '100%',
+                  minWidth: 0,
+                  px: 3,
+                  py: 1,
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 1,
+                  flexDirection: 'column',
+                  boxSizing: 'border-box',
                 }}
               >
-                <Button
-                  variant="outlined"
-                  startIcon={<ArrowBackIcon />}
-                  onClick={handleExitSelectionMode}
+                <Paper
+                  elevation={0}
+                  sx={{
+                    width: '100%',
+                    flex: 1,
+                    p: 2,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                    bgcolor: 'transparent',
+                    border: 'none',
+                    borderRadius: 0,
+                    boxShadow: 'none',
+                    boxSizing: 'border-box',
+                  }}
                 >
-                  Back
-                </Button>
-                <ExportMenu
-                  messages={selectedMessages}
-                  onAfterExport={handleExitSelectionMode}
-                  onExported={handleExported}
-                  variant="button"
-                />
+                  {messages.length === 0 ? (
+                    <Box
+                      sx={{
+                        flex: 1,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        textAlign: 'center',
+                        px: 2,
+                      }}
+                    >
+                      <Typography variant="body1" color="text.secondary">
+                        Describe your project idea to receive a structured
+                        development plan, or ask a technical question.
+                      </Typography>
+                    </Box>
+                  ) : visibleRows.length === 0 ? (
+                    <Box
+                      sx={{
+                        flex: 1,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        textAlign: 'center',
+                        px: 2,
+                      }}
+                    >
+                      <Typography variant="body1" color="text.secondary">
+                        No messages match your filters.
+                      </Typography>
+                    </Box>
+                  ) : (
+                    visibleRows.map((row) => {
+                      if (row.sides.length === 1) {
+                        const messageId = row.sides[0].message.id;
+                        return (
+                          <SingleMessageRow
+                            key={row.key}
+                            side={row.sides[0]}
+                            query={searchQuery}
+                            expandedIds={expandedIds}
+                            horizontalExpandedIds={horizontalExpandedIds}
+                            onToggleCard={handleToggleCard}
+                            onDelete={handleDeleteMessage}
+                            onCopy={handleCopyMessage}
+                            onFeedback={handleMessageFeedback}
+                            selectionMode={selectionMode}
+                            selected={selectedMessageIds.has(messageId)}
+                            onToggleSelected={handleToggleSelected}
+                            onStartSelectionExport={handleStartSelectionExport}
+                            hasPair={computeHasPair(row.sides[0].message)}
+                            onRegenerate={handleRegenerate}
+                            onRetryOrphanedUser={handleRetryOrphanedUser}
+                            onEditMessage={handleEditMessage}
+                            anyStreaming={isStreaming}
+                            forceExpanded={messageId === searchForceExpandedId}
+                            matchCount={matchCountByMessage.get(messageId) ?? 0}
+                          />
+                        );
+                      }
+
+                      const left = row.sides[0];
+                      const right = row.sides[1] ?? row.sides[0];
+                      const pairId =
+                        left.message.comparePairId ??
+                        right.message.comparePairId ??
+                        row.key;
+
+                      return (
+                        <ComparePairRow
+                          key={row.key}
+                          left={left}
+                          right={right}
+                          query={searchQuery}
+                          expandedIds={expandedIds}
+                          horizontalExpandedIds={horizontalExpandedIds}
+                          onToggleCard={handleToggleCard}
+                          onDelete={handleDeleteMessage}
+                          onCopy={handleCopyMessage}
+                          onFeedback={handleMessageFeedback}
+                          selectionMode={selectionMode}
+                          leftSelected={selectedMessageIds.has(left.message.id)}
+                          rightSelected={selectedMessageIds.has(right.message.id)}
+                          onToggleSelected={handleToggleSelected}
+                          onStartSelectionExport={handleStartSelectionExport}
+                          diffModeEnabled={diffModePairs.has(pairId)}
+                          onToggleDiffMode={handleToggleDiffMode}
+                          leftHasPair={computeHasPair(left.message)}
+                          rightHasPair={computeHasPair(right.message)}
+                          onRegenerate={handleRegenerate}
+                          onRetryOrphanedUser={handleRetryOrphanedUser}
+                          onEditMessage={handleEditMessage}
+                          anyStreaming={isStreaming}
+                          leftForceExpanded={
+                            left.message.id === searchForceExpandedId
+                          }
+                          rightForceExpanded={
+                            right.message.id === searchForceExpandedId
+                          }
+                          leftMatchCount={
+                            matchCountByMessage.get(left.message.id) ?? 0
+                          }
+                          rightMatchCount={
+                            matchCountByMessage.get(right.message.id) ?? 0
+                          }
+                        />
+                      );
+                    })
+                  )}
+                </Paper>
               </Box>
-            ) : (
-              <ChatInput
-                onSend={handleSend}
-                disabled={isStreaming}
-                onError={setErrorMessage}
-              />
-            )}
-
-            <ErrorSnackbar
-              open={errorMessage.length > 0}
-              message={errorMessage}
-              onClose={() => setErrorMessage('')}
+            </Box>
+            <Box
+              sx={{
+                flex: '0 0 clamp(200px, calc(50vw - 450px), 320px)',
+                minWidth: 200,
+                maxWidth: 320,
+                display: 'none',
+                '@media (min-width: 1300px)': {
+                  display: 'block',
+                },
+              }}
             />
+          </Box>
 
-            <SuccessSnackbar
-              open={successMessage.length > 0}
-              message={successMessage}
-              onClose={() => setSuccessMessage('')}
-            />
-
-            <Dialog
-              open={isClearDialogOpen}
-              onClose={handleCloseClearDialog}
-              aria-labelledby="clear-history-dialog-title"
-              aria-describedby="clear-history-dialog-description"
+          {/* Input Area */}
+          <Box sx={{ display: 'flex', width: '100%', flexShrink: 0 }}>
+            <Box
+              sx={{
+                flex: '1 0 0%',
+                display: 'flex',
+                justifyContent: 'center',
+                minWidth: 0,
+                '@media (min-width: 1300px)': {
+                  flex: '1 0 900px',
+                  minWidth: 900,
+                },
+              }}
             >
-              <DialogTitle id="clear-history-dialog-title">
-                Clear chat history?
-              </DialogTitle>
-              <DialogContent>
-                <DialogContentText id="clear-history-dialog-description">
-                  This will permanently remove all messages in this browser tab.
-                  The action cannot be undone.
-                </DialogContentText>
-              </DialogContent>
-              <DialogActions>
-                <Button onClick={handleCloseClearDialog}>Cancel</Button>
-                <Button
-                  onClick={handleConfirmClear}
-                  color="error"
-                  variant="contained"
-                  autoFocus
+              <Box
+                sx={{
+                  width: '100%',
+                  minWidth: 0,
+                  px: 3,
+                  pb: 0,
+                  pt: 1,
+                  boxSizing: 'border-box',
+                  position: 'relative',
+                }}
+              >
+                <ScrollToBottomButton
+                  visible={showScrollToBottom}
+                  onClick={handleScrollToBottom}
+                />
+                {selectionMode ? (
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 1,
+                      width: '100%',
+                    }}
+                  >
+                    <Button
+                      variant="outlined"
+                      startIcon={<ArrowBackIcon />}
+                      onClick={handleExitSelectionMode}
+                    >
+                      Back
+                    </Button>
+                    <ExportMenu
+                      messages={selectedMessages}
+                      onAfterExport={handleExitSelectionMode}
+                      onExported={handleExported}
+                      variant="button"
+                    />
+                  </Box>
+                ) : (
+                  <Box
+                    sx={{
+                      width: '100%',
+                      '& .MuiOutlinedInput-root': {
+                        borderRadius: '26px',
+                        color: '#f4f8fc',
+                        background:
+                          'linear-gradient(108deg, rgba(31, 55, 82, 0.98) 0%, rgba(15, 40, 68, 0.98) 52%, rgba(5, 31, 59, 0.99) 100%)',
+                        boxShadow: 'inset 0 1px 0 rgba(210, 230, 248, 0.06)',
+                        '& .MuiOutlinedInput-notchedOutline': {
+                          borderColor: 'rgba(164, 197, 227, 0.48)',
+                          borderRadius: '26px',
+                        },
+                        '&:hover .MuiOutlinedInput-notchedOutline': {
+                          borderColor: 'rgba(191, 220, 244, 0.72)',
+                        },
+                        '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+                          borderColor: '#91d9f2',
+                          borderWidth: '1px',
+                        },
+                      },
+                      '& .MuiInputAdornment-root': {
+                        color: '#9edcf4',
+                      },
+                      '& .MuiIconButton-root': {
+                        color: '#9edcf4',
+                      },
+                    }}
+                  >
+                    <ChatInput
+                      onSend={handleSend}
+                      onStop={handleStopStreaming}
+                      isStreaming={isStreaming}
+                      disabled={isStreaming}
+                      onError={setErrorMessage}
+                    />
+                  </Box>
+                )}
+
+                <Alert
+                  severity="info"
+                  icon={<LockOutlinedIcon sx={{ fontSize: '0.8rem' }} />}
+                  variant="standard"
+                  sx={{
+                    py: 0,
+                    px: 0,
+                    mt: 0.75,
+                    border: 'none',
+                    background: 'transparent',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: '100%',
+                    '& .MuiAlert-icon': {
+                      py: 0,
+                      alignItems: 'center',
+                    },
+                    '& .MuiAlert-message': {
+                      fontSize: '0.65rem',
+                      py: 0,
+                      color: 'text.secondary',
+                    },
+                  }}
                 >
-                  Clear
-                </Button>
-              </DialogActions>
-            </Dialog>
-
-            <Dialog
-              open={pendingImport !== null}
-              onClose={handleCancelImport}
-              aria-labelledby="import-replace-dialog-title"
-              aria-describedby="import-replace-dialog-description"
-            >
-              <DialogTitle id="import-replace-dialog-title">
-                Replace current session?
-              </DialogTitle>
-              <DialogContent>
-                <DialogContentText id="import-replace-dialog-description">
-                  This will replace all messages currently in this browser tab
-                  with {pendingImportCount} imported message
-                  {pendingImportCount === 1 ? '' : 's'}.
-                  {pendingImportIsMarkdown
-                    ? ' Markdown import restores text context only; structured plan cards, metrics and compare pairs are not restored.'
-                    : ''}
-                  {' '}The action cannot be undone.
-                </DialogContentText>
-              </DialogContent>
-              <DialogActions>
-                <Button onClick={handleCancelImport}>Cancel</Button>
-                <Button
-                  onClick={handleConfirmImport}
-                  color="primary"
-                  variant="contained"
-                  autoFocus
-                >
-                  Replace
-                </Button>
-              </DialogActions>
-            </Dialog>
-
-            <SystemPromptViewer
-              open={isPromptDialogOpen}
-              onClose={handleClosePromptDialog}
-              prompt={promptSettings.prompt}
-              templateId={promptSettings.templateId}
-              onApply={handleApplyPrompt}
+                  Your data is stored only in this browser tab.
+                </Alert>
+              </Box>
+            </Box>
+            <Box
+              sx={{
+                flex: '0 0 clamp(200px, calc(50vw - 450px), 320px)',
+                minWidth: 200,
+                maxWidth: 320,
+                display: 'none',
+                '@media (min-width: 1300px)': {
+                  display: 'block',
+                },
+              }}
             />
-
-            <MermaidViewerDialog
-              open={isMermaidDialogOpen}
-              onClose={handleCloseMermaidDialog}
-              code={lastPlanMermaidCode}
-            />
-          </Container>
+          </Box>
         </Box>
       </Box>
 
-      <ScrollToBottomButton
-        visible={showScrollToBottom}
-        onClick={handleScrollToBottom}
+      <ErrorSnackbar
+        open={errorMessage.length > 0}
+        message={errorMessage}
+        onClose={() => setErrorMessage('')}
+      />
+
+      <SuccessSnackbar
+        open={successMessage.length > 0}
+        message={successMessage}
+        onClose={() => setSuccessMessage('')}
+      />
+
+      <Dialog
+        open={isClearDialogOpen}
+        onClose={handleCloseClearDialog}
+        aria-labelledby="clear-history-dialog-title"
+        aria-describedby="clear-history-dialog-description"
+      >
+        <DialogTitle id="clear-history-dialog-title">
+          Clear chat history?
+        </DialogTitle>
+        <DialogContent>
+          <DialogContentText id="clear-history-dialog-description">
+            This will permanently remove all messages in this browser tab.
+            The action cannot be undone.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={handleCloseClearDialog}>Cancel</Button>
+          <Button
+            onClick={handleConfirmClear}
+            color="error"
+            variant="contained"
+            autoFocus
+          >
+            Clear
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={pendingImport !== null}
+        onClose={onCancelImport}
+        aria-labelledby="import-replace-dialog-title"
+        aria-describedby="import-replace-dialog-description"
+      >
+        <DialogTitle id="import-replace-dialog-title">
+          Replace current session?
+        </DialogTitle>
+        <DialogContent>
+          <DialogContentText id="import-replace-dialog-description">
+            This will replace all messages currently in this browser tab
+            with {pendingImportCount} imported message
+            {pendingImportCount === 1 ? '' : 's'}.
+            {pendingImportIsMarkdown
+              ? ' Markdown import restores text context only; structured plan cards, metrics and compare pairs are not restored.'
+              : ''}
+            {' '}The action cannot be undone.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={onCancelImport}>Cancel</Button>
+          <Button
+            onClick={onConfirmImport}
+            color="primary"
+            variant="contained"
+            autoFocus
+          >
+            Replace
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <SystemPromptViewer
+        open={isPromptDialogOpen}
+        onClose={handleClosePromptDialog}
+        prompt={promptSettings.prompt}
+        templateId={promptSettings.templateId}
+        onApply={onApplyPrompt}
+      />
+
+      <MermaidViewerDialog
+        open={isMermaidDialogOpen}
+        onClose={handleCloseMermaidDialog}
+        code={lastPlanMermaidCode}
       />
     </>
   );

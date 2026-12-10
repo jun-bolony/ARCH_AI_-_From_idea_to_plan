@@ -5,6 +5,9 @@
 // from its bottom edge. Clicking it smooth-scrolls the feed back to the
 // bottom. The button is purely presentational: visibility and the click
 // handler are owned by ChatPage.
+//
+// v0.17.3: shifted left (right 24 -> 64) and down closer to the input
+// (mb 2 -> 0.5) per layout request.
 
 import { Fab, Tooltip } from '@mui/material';
 import KeyboardDoubleArrowDownIcon from '@mui/icons-material/KeyboardDoubleArrowDown';
@@ -30,9 +33,10 @@ export default function ScrollToBottomButton({
         onClick={onClick}
         aria-label="Scroll to bottom"
         sx={{
-          position: 'fixed',
-          right: 24,
-          bottom: 96,
+          position: 'absolute',
+          right: 75,
+          bottom: '100%',
+          mb: 0.1,
           zIndex: (theme) => theme.zIndex.speedDial,
         }}
       >

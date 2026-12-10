@@ -6,6 +6,14 @@
 //     matches: the assistant branch forwards it to MarkdownContent
 //     (rehype-based highlight); the user branch uses HighlightedText
 //     (manual inline wrap, preserves the pre-wrap layout).
+//
+// Alignment (post-Stage 15 refinement):
+//   - User messages stay right-aligned (flex-end).
+//   - Assistant Markdown answers are centred in the chat area
+//     (justifyContent: 'center') while their internal text is left-
+//     aligned by the caller (MessageRows). The width constraint for
+//     assistant answers is owned by the parent in MessageRows so that
+//     MessageMetricsBar stays inside the same bounds as the Paper.
 import { memo } from 'react';
 import { Box, Paper } from '@mui/material';
 import HighlightedText from './HighlightedText';
@@ -25,7 +33,7 @@ function ChatMessageComponent({ message, query }: ChatMessageProps) {
     <Box
       sx={{
         display: 'flex',
-        justifyContent: isUser ? 'flex-end' : 'flex-start',
+        justifyContent: isUser ? 'flex-end' : 'center',
         width: '100%',
       }}
     >
@@ -34,7 +42,12 @@ function ChatMessageComponent({ message, query }: ChatMessageProps) {
         sx={{
           px: 2,
           py: 1.5,
-          maxWidth: { xs: '90%', sm: '80%' },
+          // User keeps its own maxWidth. Assistant fills the constrained
+          // parent provided by MessageSideContent so the metrics bar
+          // never exceeds the Markdown body.
+          ...(isUser
+            ? { maxWidth: { xs: '90%', sm: '80%' } }
+            : { width: '100%' }),
           bgcolor: isUser ? 'primary.main' : 'background.paper',
           color: isUser ? 'primary.contrastText' : 'text.primary',
           borderRadius: 2,

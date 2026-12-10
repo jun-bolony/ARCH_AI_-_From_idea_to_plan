@@ -9,6 +9,9 @@
 //     the browser's built-in Ctrl+F.
 //   - The plugin only runs when a query is active, so the default
 //     render path is unchanged.
+//
+// ARCH visual refinement: the Markdown body is displayed inside a subtle
+//     translucent frame; parsing and search highlighting remain unchanged.
 import { memo, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -37,6 +40,18 @@ function MarkdownContentComponent({
   return (
     <Box
       sx={{
+        boxSizing: 'border-box',
+        width: '100%',
+        maxWidth: '100%',
+        minWidth: 0,
+        p: 1.25,
+        border: '1px solid rgba(166, 197, 227, 0.34)',
+        borderRadius: '9px',
+        background:
+          'linear-gradient(112deg, rgba(36, 64, 94, 0.72) 0%, rgba(18, 46, 76, 0.78) 100%)',
+        backgroundClip: 'padding-box',
+        boxShadow: 'none',
+        overflow: 'hidden',
         wordBreak: 'break-word',
         // Paragraphs
         '& p': {

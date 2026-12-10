@@ -50,9 +50,6 @@ export default function SessionDashboard({
         flexWrap: 'wrap',
         px: 1.5,
         py: 0.75,
-        border: 1,
-        borderColor: 'divider',
-        borderRadius: 1,
       }}
     >
       <Typography

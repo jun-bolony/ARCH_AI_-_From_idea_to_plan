@@ -28,65 +28,41 @@
 //   - Legacy sessions that predate this field are handled by the parser's
 //     fallback ('Development Plan'), so the header never becomes empty.
 //
+// Localised fixed section labels:
+//   - The three fixed section headers (Summary / Tech Stack / Risks) are
+//     taken from plan.labels, which the model produces in the user's
+//     language. The parser always supplies English defaults for legacy
+//     payloads, so the headers never become empty.
+//   - Each label is passed through HighlightedText so search matches are
+//     highlighted the same way as every other user-facing string.
+//
 // Sticky header (when expanded):
-//   - The header (CardActionArea + Divider) is wrapped in a Box that
-//     becomes `position: sticky; top: 0` while the card is expanded.
-//     This makes the header stick to the top of the feed (Paper) while
-//     the card body scrolls beneath it, so the user always sees the
-//     card's title while reading its content.
-//   - The sticky constraint is automatically bounded by the Card (the
-//     containing block of the sticky Box), so the header can never
-//     extend below the card's bottom edge. Once the card body scrolls
-//     fully past the feed's top, the header moves out with the card.
-//   - MUI `Card` applies `overflow: hidden` by default (for border-
-//     radius clipping), which turns the Card into a scroll container
-//     for `position: sticky` and breaks the behavior. We override it
-//     to `overflow: 'clip'`: same visual clipping of the rounded
-//     corners, but does not create a scroll container, so sticky keeps
-//     tracking the outer feed's scrollport.
-//   - When the card is collapsed, `position` reverts to `static` and
-//     the header behaves like a normal in-flow element.
+//   - The header is sticky while the card is expanded.
+//   - The sticky constraint is automatically bounded by the Card.
+//   - MUI Card overflow is set to 'clip' so sticky continues to track the
+//     outer feed scrollport.
 //
-// Scroll behaviour:
-//   - The card no longer has its own internal scrollbar. The message feed
-//     is the single scroll container for the entire session.
-//   - The expand/collapse animation still uses a CSS-grid height
-//     transition ("grid-template-rows: 0fr / 1fr") with an inner
-//     "overflow: hidden" wrapper. That wrapper is scoped to the animated
-//     region only and does not introduce a second scrollbar.
+// Card width and content centering:
+//   - The default maximum width is 430px.
+//   - Horizontal mode increases the maximum width to 1000px.
+//   - Vertical mode preserves the existing centered content layout.
+//   - Horizontal mode displays all plan sections in a two-column grid.
+//   - An odd final section spans the full row and is centered without
+//     additional grid dividers.
+//   - Summary bullets share a single vertical marker line 20 px left of
+//     the widest text line.
+//   - Risks render as plain centered text (no icons, no severity suffix).
 //
-// Collapse-to-summary scroll (post-Stage 15 refinement):
-//   - The summary wrapper carries a `data-summary-id` attribute so
-//     ChatPage can measure whether the summary is currently visible
-//     inside the feed's viewport when the user collapses the card.
-//     If it is not visible, ChatPage smoothly scrolls the row back
-//     to the top of the feed (unless the card is the last visual
-//     row, in which case collapsing it already reveals the summary
-//     naturally).
-//
-// Search integration:
-//   - Accepts an optional `query`. Every textual field is rendered
-//     through HighlightedText so matches are wrapped in
-//     <mark data-search-match="true" data-message-id="..."> elements.
-//   - The search navigator (in ChatPage) can force a specific card open
-//     via the `forceExpanded` prop without touching the user's own
-//     `expandedIds` state. The previous force-expanded card collapses
-//     automatically once the navigator moves to another message.
-//   - While the search is active (query non-empty), the CSS-grid
-//     transition is disabled for every card. This keeps the DOM layout
-//     in a stable, final state for scrollIntoView calls performed by
-//     the navigator, avoiding the "scroll to a moving target" issue
-//     that would otherwise occur while a previous card was mid-
-//     collapsing.
-//   - A compact match-count badge appears on the header of a COLLAPSED
-//     card when it contains hidden matches (i.e. matchCount > 0 while
-//     the card is not expanded). This tells the user that there is
-//     relevant content inside without auto-opening the card.
+// Header controls:
+//   - The left chevron switches between collapsed and horizontal mode.
+//   - The right chevron preserves the original vertical expand/collapse.
+//   - The two expansion modes are mutually exclusive and controlled by
+//     ChatPage.
 //
 // Note: this MUI version does not accept system props such as
 // "alignItems" directly on <Stack>. Layout props that are not part of
 // StackOwnProps must be passed through the "sx" prop instead.
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Box,
@@ -95,6 +71,7 @@ import {
   CardContent,
   Chip,
   Divider,
+  IconButton,
   Stack,
   Table,
   TableBody,
@@ -106,6 +83,7 @@ import {
   Typography,
 } from '@mui/material';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import LayersOutlinedIcon from '@mui/icons-material/LayersOutlined';
 import WidgetsOutlinedIcon from '@mui/icons-material/WidgetsOutlined';
@@ -113,23 +91,24 @@ import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
 import HighlightedText from './HighlightedText';
 import type {
   ProjectPlan,
-  ProjectPlanRiskSeverity,
   ProjectSection,
 } from '../../types/chat';
 
+const HORIZONTAL_ARROW_TRANSITION_MS = 400;
+const HORIZONTAL_LAYOUT_TRANSITION_MS = 500;
+const VERTICAL_LAYOUT_TRANSITION_MS = 250;
+const HORIZONTAL_FADE_TRANSITION_MS = 360;
+const VERTICAL_FADE_TRANSITION_MS = 180;
+
 interface IdeaCardProps {
   plan: ProjectPlan;
-  // User-controlled expansion state (from expandedIds in ChatPage).
   expanded: boolean;
+  horizontalExpanded?: boolean;
   onToggle: () => void;
-  // Search-related props.
+  onToggleHorizontal?: () => void;
   query?: string;
   messageId: string;
-  // When true, the card is force-expanded by the search navigator,
-  // independently of the user-controlled `expanded` state.
   forceExpanded?: boolean;
-  // Number of search matches inside this card. Used to render the badge
-  // on the collapsed header.
   matchCount?: number;
 }
 
@@ -138,11 +117,17 @@ interface SectionHeaderProps {
   title: ReactNode;
 }
 
+interface PlanSectionProps {
+  plan: ProjectPlan;
+  query: string;
+  messageId: string;
+}
+
 const SectionHeader = ({ icon, title }: SectionHeaderProps) => (
   <Stack
     direction="row"
     spacing={1}
-    sx={{ mb: 1, alignItems: 'center' }}
+    sx={{ mb: 1, alignItems: 'center', justifyContent: 'center' }}
   >
     {icon}
     <Typography
@@ -158,20 +143,6 @@ const SectionHeader = ({ icon, title }: SectionHeaderProps) => (
   </Stack>
 );
 
-const severityColor = (
-  severity: ProjectPlanRiskSeverity | undefined,
-): 'error' | 'warning' | 'info' => {
-  if (severity === 'high') {
-    return 'error';
-  }
-  if (severity === 'medium') {
-    return 'warning';
-  }
-  return 'info';
-};
-
-// Renders one dynamic section: either a table or a list.
-// The type is narrowed by the discriminated union on "type".
 const DynamicSection = ({
   section,
   query,
@@ -183,7 +154,13 @@ const DynamicSection = ({
 }) => {
   if (section.type === 'table') {
     return (
-      <TableContainer>
+      <TableContainer
+        sx={{
+          width: 'fit-content',
+          maxWidth: '100%',
+          mx: 'auto',
+        }}
+      >
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -227,9 +204,17 @@ const DynamicSection = ({
   }
 
   return (
-    <Stack spacing={1}>
+    <Stack
+      spacing={1}
+      sx={{
+        width: 'fit-content',
+        maxWidth: '100%',
+        mx: 'auto',
+        alignItems: 'center',
+      }}
+    >
       {section.items.map((item, idx) => (
-        <Box key={`${item.title}-${idx}`}>
+        <Box key={`${item.title}-${idx}`} sx={{ textAlign: 'center' }}>
           <Typography variant="body2" sx={{ fontWeight: 600 }}>
             <HighlightedText
               text={item.title}
@@ -256,8 +241,6 @@ const DynamicSection = ({
   );
 };
 
-// Renders the mandatory Summary section as a bullet list.
-// These bullets are the only content visible while the card is collapsed.
 const SummaryBullets = ({
   bullets,
   query,
@@ -271,10 +254,12 @@ const SummaryBullets = ({
     component="ul"
     sx={{
       margin: 0,
-      paddingLeft: '1.25rem',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 0.5,
+      paddingLeft: '20px',
+      display: 'block',
+      width: 'fit-content',
+      maxWidth: '100%',
+      mx: 'auto',
+      listStyleType: 'disc',
     }}
   >
     {bullets.map((bullet, idx) => (
@@ -291,298 +276,546 @@ const SummaryBullets = ({
   </Box>
 );
 
+const SummaryPlanSection = ({
+  plan,
+  query,
+  messageId,
+}: PlanSectionProps) => (
+  <Box data-summary-id={messageId} sx={{ width: '100%' }}>
+    <SectionHeader
+      icon={<ArticleOutlinedIcon fontSize="small" sx={{ color: '#e28a98' }} />}
+      title={
+        <HighlightedText
+          text={plan.labels.summary}
+          query={query}
+          messageId={messageId}
+        />
+      }
+    />
+    <SummaryBullets
+      bullets={plan.summary}
+      query={query}
+      messageId={messageId}
+    />
+  </Box>
+);
+
+const TechStackPlanSection = ({
+  plan,
+  query,
+  messageId,
+}: PlanSectionProps) => (
+  <Box sx={{ width: '100%' }}>
+    <SectionHeader
+      icon={<LayersOutlinedIcon fontSize="small" color="primary" />}
+      title={
+        <HighlightedText
+          text={plan.labels.stack}
+          query={query}
+          messageId={messageId}
+        />
+      }
+    />
+    <Stack
+      spacing={2}
+      sx={{
+        width: 'fit-content',
+        maxWidth: '100%',
+        mx: 'auto',
+        alignItems: 'center',
+      }}
+    >
+      {plan.stack.map((area, areaIdx) => (
+        <Box
+          key={`${area.area}-${areaIdx}`}
+          sx={{ textAlign: 'center' }}
+        >
+          <Chip size="small" label={area.area} sx={{ mb: 1 }} />
+          <Stack spacing={0.5} sx={{ alignItems: 'center' }}>
+            {area.options.map((option, optionIdx) => (
+              <Typography
+                key={`${option.name}-${optionIdx}`}
+                variant="body2"
+                component="div"
+                sx={{ textAlign: 'center' }}
+              >
+                <Box component="span" sx={{ fontWeight: 600 }}>
+                  <HighlightedText
+                    text={option.name}
+                    query={query}
+                    messageId={messageId}
+                  />
+                </Box>
+                {option.note && (
+                  <Box component="span" sx={{ color: 'text.secondary' }}>
+                    {' - '}
+                    <HighlightedText
+                      text={option.note}
+                      query={query}
+                      messageId={messageId}
+                    />
+                  </Box>
+                )}
+              </Typography>
+            ))}
+          </Stack>
+        </Box>
+      ))}
+    </Stack>
+  </Box>
+);
+
+const DynamicPlanSection = ({
+  section,
+  query,
+  messageId,
+}: {
+  section: ProjectSection;
+  query: string;
+  messageId: string;
+}) => (
+  <Box sx={{ width: '100%' }}>
+    <SectionHeader
+      icon={<WidgetsOutlinedIcon fontSize="small" sx={{ color: '#e28a98' }} />}
+      title={
+        <HighlightedText
+          text={section.title}
+          query={query}
+          messageId={messageId}
+        />
+      }
+    />
+    <DynamicSection
+      section={section}
+      query={query}
+      messageId={messageId}
+    />
+  </Box>
+);
+
+const RisksPlanSection = ({
+  plan,
+  query,
+  messageId,
+}: PlanSectionProps) => (
+  <Box sx={{ width: '100%' }}>
+    <SectionHeader
+      icon={<WarningAmberOutlinedIcon fontSize="small" color="warning" />}
+      title={
+        <HighlightedText
+          text={plan.labels.risks}
+          query={query}
+          messageId={messageId}
+        />
+      }
+    />
+    <Stack
+      spacing={1}
+      sx={{
+        width: 'fit-content',
+        maxWidth: '100%',
+        mx: 'auto',
+        alignItems: 'center',
+      }}
+    >
+      {plan.risks.map((risk, idx) => (
+        <Box key={`${risk.title}-${idx}`} sx={{ textAlign: 'center' }}>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            <HighlightedText
+              text={risk.title}
+              query={query}
+              messageId={messageId}
+            />
+          </Typography>
+          {risk.description && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ display: 'block' }}
+            >
+              <HighlightedText
+                text={risk.description}
+                query={query}
+                messageId={messageId}
+              />
+            </Typography>
+          )}
+        </Box>
+      ))}
+    </Stack>
+  </Box>
+);
+
 function IdeaCardComponent({
   plan,
   expanded,
+  horizontalExpanded = false,
   onToggle,
+  onToggleHorizontal,
   query = '',
   messageId,
   forceExpanded = false,
   matchCount = 0,
 }: IdeaCardProps) {
-  const isExpanded = expanded || forceExpanded;
-  // Disable the CSS-grid transition while search is active OR while the
-  // card is force-expanded. This keeps the layout stable for the search
-  // navigator's scrollIntoView calls (see the header comment).
+  const dividerColor = 'rgba(181, 204, 228, 0.28)';
+  const [horizontalTransitionActiveState, setHorizontalTransitionActiveState] =
+    useState(horizontalExpanded);
+
+  useEffect(() => {
+    if (horizontalExpanded) {
+      setHorizontalTransitionActiveState(true);
+      return undefined;
+    }
+
+    if (!horizontalTransitionActiveState) {
+      return undefined;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      setHorizontalTransitionActiveState(false);
+    }, HORIZONTAL_LAYOUT_TRANSITION_MS);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [horizontalExpanded, horizontalTransitionActiveState]);
+
+  const isExpanded = expanded || horizontalExpanded || forceExpanded;
+  const isVerticalExpanded = expanded || (forceExpanded && !horizontalExpanded);
+  const horizontalTransitionActive =
+    horizontalExpanded || horizontalTransitionActiveState;
   const transitionEnabled = !forceExpanded && !(query && query.trim());
+  const layoutTransitionMs = horizontalTransitionActive
+    ? HORIZONTAL_LAYOUT_TRANSITION_MS
+    : VERTICAL_LAYOUT_TRANSITION_MS;
+  const fadeTransitionMs = horizontalTransitionActive
+    ? HORIZONTAL_FADE_TRANSITION_MS
+    : VERTICAL_FADE_TRANSITION_MS;
+
+  const summarySection: ReactNode = (
+    <SummaryPlanSection
+      plan={plan}
+      query={query}
+      messageId={messageId}
+    />
+  );
+
+  const detailSections: Array<{ key: string; content: ReactNode }> = [];
+
+  if (plan.stack.length > 0) {
+    detailSections.push({
+      key: 'tech-stack',
+      content: (
+        <TechStackPlanSection
+          plan={plan}
+          query={query}
+          messageId={messageId}
+        />
+      ),
+    });
+  }
+
+  plan.sections.forEach((section, idx) => {
+    detailSections.push({
+      key: `section-${section.title}-${idx}`,
+      content: (
+        <DynamicPlanSection
+          section={section}
+          query={query}
+          messageId={messageId}
+        />
+      ),
+    });
+  });
+
+  if (plan.risks.length > 0) {
+    detailSections.push({
+      key: 'risks',
+      content: (
+        <RisksPlanSection
+          plan={plan}
+          query={query}
+          messageId={messageId}
+        />
+      ),
+    });
+  }
+
+  const allHorizontalSections = [
+    { key: 'summary', content: summarySection },
+    ...detailSections,
+  ];
 
   return (
     <Card
       variant="outlined"
       sx={{
-        bgcolor: 'background.paper',
-        borderRadius: 2,
-        // MUI Card applies `overflow: hidden` by default to clip the
-        // border radius. That rule turns the Card into a scroll
-        // container, which prevents `position: sticky` on any
-        // descendant from tracking the outer feed (Paper) scroll.
-        // `overflow: clip` clips the same rounded corners but does NOT
-        // establish a scroll container, so the sticky header below
-        // keeps working.
+        bgcolor: '#27456b',
+        backgroundImage: 'none',
+        borderRadius: '6px',
+        maxWidth: horizontalExpanded ? 1000 : 430,
+        width: '100%',
+        mx: 'auto',
+        borderColor: 'rgba(169, 195, 222, 0.48)',
+        boxShadow: '0 8px 24px rgba(0, 13, 31, 0.12)',
         overflow: 'clip',
+        transition: transitionEnabled
+          ? `max-width ${HORIZONTAL_LAYOUT_TRANSITION_MS}ms ease`
+          : 'none',
       }}
     >
-      {/*
-        Sticky header. While the card is expanded, the header (title
-        row + divider) sticks to the top of the feed's scrollport and
-        stays visible over the scrolling card body. The sticky
-        constraint is automatically bounded by this Card (the
-        containing block of the sticky element), so the header never
-        extends below the card's bottom edge and scrolls away with it
-        once the body has fully scrolled past.
-      */}
       <Box
         sx={{
           position: isExpanded ? 'sticky' : 'static',
           top: 0,
           zIndex: 1,
-          bgcolor: 'background.paper',
+          background: 'linear-gradient(105deg, rgba(78, 75, 116, 0.94) 0%, rgba(50, 74, 111, 0.98) 56%, rgba(39, 69, 107, 0.98) 100%)',
+          borderBottom: `1px solid ${dividerColor}`,
         }}
       >
-        {/* Clickable header toggles the expanded state. */}
-        <CardActionArea
-          onClick={onToggle}
-          aria-expanded={isExpanded}
-          aria-label={
-            isExpanded ? 'Collapse plan details' : 'Expand plan details'
-          }
-        >
-          <Stack
-            direction="row"
-            spacing={1}
+        <Stack direction="row" sx={{ alignItems: 'center', minWidth: 0 }}>
+          <Tooltip
+            title={
+              horizontalExpanded
+                ? 'Collapse horizontal view'
+                : 'Expand horizontally'
+            }
+          >
+            <span>
+              <IconButton
+                size="small"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggleHorizontal?.();
+                }}
+                disabled={!onToggleHorizontal}
+                aria-label={
+                  horizontalExpanded
+                    ? 'Collapse horizontal view'
+                    : 'Expand horizontally'
+                }
+                aria-pressed={horizontalExpanded}
+                sx={{
+                  ml: 1,
+                  color: horizontalExpanded ? 'primary.main' : 'text.secondary',
+                }}
+              >
+                <ChevronRightIcon
+                  fontSize="small"
+                  sx={{
+                    transform: horizontalExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: `transform ${HORIZONTAL_ARROW_TRANSITION_MS}ms ease`,
+                  }}
+                />
+              </IconButton>
+            </span>
+          </Tooltip>
+
+          <CardActionArea
+            onClick={onToggle}
+            aria-expanded={isVerticalExpanded}
+            aria-label={
+              isVerticalExpanded
+                ? 'Collapse vertical view'
+                : 'Expand vertically'
+            }
             sx={{
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              px: 2,
+              flex: 1,
+              minWidth: 0,
+              px: 1.5,
               py: 1.25,
             }}
           >
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              <ArticleOutlinedIcon fontSize="small" color="primary" />
-              <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                <HighlightedText
-                  text={plan.title}
-                  query={query}
-                  messageId={messageId}
-                />
-              </Typography>
-              {matchCount > 0 && !isExpanded ? (
-                <Chip
-                  size="small"
-                  label={`${matchCount} match${matchCount === 1 ? '' : 'es'}`}
+            <Box
+              sx={{
+                position: 'relative',
+                width: '100%',
+                minHeight: 24,
+              }}
+            >
+              <Stack
+                direction="row"
+                spacing={1}
+                sx={{
+                  position: 'absolute',
+                  top: '50%',
+                  left: horizontalExpanded ? '50%' : 0,
+                  transform: horizontalExpanded
+                    ? 'translate(-50%, -50%)'
+                    : 'translateY(-50%)',
+                  transition: transitionEnabled
+                    ? `left ${HORIZONTAL_LAYOUT_TRANSITION_MS}ms ease, transform ${HORIZONTAL_LAYOUT_TRANSITION_MS}ms ease`
+                    : 'none',
+                  alignItems: 'center',
+                  justifyContent: horizontalExpanded ? 'center' : 'flex-start',
+                  width: 'max-content',
+                  maxWidth: '100%',
+                  minWidth: 0,
+                }}
+              >
+                <Typography
+                  variant="subtitle1"
                   sx={{
-                    height: 20,
-                    fontSize: 11,
-                    bgcolor: 'rgba(255, 213, 79, 0.35)',
-                    color: 'inherit',
+                    fontWeight: 600,
+                    minWidth: 0,
+                    maxWidth: '100%',
+                    overflowWrap: 'anywhere',
+                    textAlign: horizontalExpanded ? 'center' : 'left',
                   }}
-                />
-              ) : null}
-            </Stack>
-            <Tooltip title={isExpanded ? 'Collapse' : 'Expand'}>
+                >
+                  <HighlightedText
+                    text={plan.title}
+                    query={query}
+                    messageId={messageId}
+                  />
+                </Typography>
+                {matchCount > 0 && !isExpanded ? (
+                  <Chip
+                    size="small"
+                    label={`${matchCount} match${matchCount === 1 ? '' : 'es'}`}
+                    sx={{
+                      height: 20,
+                      fontSize: 11,
+                      bgcolor: 'rgba(255, 213, 79, 0.35)',
+                      color: 'inherit',
+                      flexShrink: 0,
+                    }}
+                  />
+                ) : null}
+              </Stack>
+            </Box>
+          </CardActionArea>
+
+          <Tooltip
+            title={isVerticalExpanded ? 'Collapse vertically' : 'Expand vertically'}
+          >
+            <IconButton
+              size="small"
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggle();
+              }}
+              aria-label={
+                isVerticalExpanded
+                  ? 'Collapse vertical view'
+                  : 'Expand vertically'
+              }
+              aria-expanded={isVerticalExpanded}
+              sx={{
+                mr: 1,
+                color: isVerticalExpanded ? 'primary.main' : 'text.secondary',
+              }}
+            >
               <ExpandMoreIcon
                 fontSize="small"
                 sx={{
-                  color: 'text.secondary',
-                  transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                  transform: isVerticalExpanded
+                    ? 'rotate(180deg)'
+                    : 'rotate(0deg)',
                   transition: 'transform 200ms ease',
                 }}
               />
-            </Tooltip>
-          </Stack>
-        </CardActionArea>
+            </IconButton>
+          </Tooltip>
+        </Stack>
 
-        <Divider />
+        <Divider sx={{ borderColor: dividerColor }} />
       </Box>
 
-      <CardContent>
-        <Stack spacing={2}>
-          {/* Summary (mandatory, always visible; doubles as collapsed preview).
-              The `data-summary-id` attribute lets ChatPage measure the
-              summary's position on collapse and decide whether to scroll
-              the feed back to this card. */}
-          <Box data-summary-id={messageId}>
-            <SectionHeader
-              icon={<ArticleOutlinedIcon fontSize="small" color="primary" />}
-              title="Summary"
-            />
-            <SummaryBullets
-              bullets={plan.summary}
-              query={query}
-              messageId={messageId}
-            />
-          </Box>
+      <CardContent sx={{ backgroundColor: '#27456b', px: 2, py: 2 }}>
+        <Stack spacing={2} sx={{ alignItems: 'center' }}>
+          {!horizontalExpanded ? summarySection : null}
 
-          {/*
-            Details: revealed only when the card is expanded.
-            A CSS-grid height animation replaces MUI's <Collapse> so the
-            parent scroll region keeps an accurate scrollHeight. The
-            transition is disabled while search is active or the card is
-            force-expanded, as described in the header comment.
-          */}
           <Box
             sx={{
               display: 'grid',
               gridTemplateRows: isExpanded ? '1fr' : '0fr',
               transition: transitionEnabled
-                ? 'grid-template-rows 250ms ease'
+                ? `grid-template-rows ${layoutTransitionMs}ms ease`
                 : 'none',
+              width: '100%',
             }}
           >
-            <Box sx={{ overflow: 'hidden', minHeight: 0 }}>
-              <Stack spacing={2}>
-                {/* Tech Stack (mandatory) - each area lists ranked alternatives */}
-                {plan.stack.length > 0 && (
-                  <>
-                    <Divider />
-                    <Box>
-                      <SectionHeader
-                        icon={
-                          <LayersOutlinedIcon
-                            fontSize="small"
-                            color="primary"
-                          />
-                        }
-                        title="Tech Stack"
-                      />
-                      <Stack spacing={2}>
-                        {plan.stack.map((area, areaIdx) => (
-                          <Box key={`${area.area}-${areaIdx}`}>
-                            {/* Chip labels are intentionally left as
-                                plain text: highlighting inside the
-                                chip's constrained styled surface would
-                                clip marks and break the visual. */}
-                            <Chip
-                              size="small"
-                              label={area.area}
-                              sx={{ mb: 1 }}
-                            />
-                            <Stack spacing={0.5} sx={{ pl: 1 }}>
-                              {area.options.map((option, optionIdx) => (
-                                <Typography
-                                  key={`${option.name}-${optionIdx}`}
-                                  variant="body2"
-                                  component="div"
-                                >
-                                  <Box
-                                    component="span"
-                                    sx={{ fontWeight: 600 }}
-                                  >
-                                    <HighlightedText
-                                      text={option.name}
-                                      query={query}
-                                      messageId={messageId}
-                                    />
-                                  </Box>
-                                  {option.note && (
-                                    <Box
-                                      component="span"
-                                      sx={{ color: 'text.secondary' }}
-                                    >
-                                      {' - '}
-                                      <HighlightedText
-                                        text={option.note}
-                                        query={query}
-                                        messageId={messageId}
-                                      />
-                                    </Box>
-                                  )}
-                                </Typography>
-                              ))}
-                            </Stack>
-                          </Box>
-                        ))}
-                      </Stack>
-                    </Box>
-                  </>
-                )}
+            <Box
+              sx={{
+                overflow: 'hidden',
+                minHeight: 0,
+                opacity: isExpanded ? 1 : 0,
+                transform: isExpanded ? 'translateY(0)' : 'translateY(-6px)',
+                transition: transitionEnabled
+                  ? `opacity ${fadeTransitionMs}ms ease, transform ${layoutTransitionMs}ms ease`
+                  : 'none',
+              }}
+            >
+              {horizontalExpanded ? (
+                <Box
+                  key="horizontal-sections"
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: {
+                      xs: '1fr',
+                      sm: 'repeat(2, minmax(0, 1fr))',
+                    },
+                    width: '100%',
+                    alignItems: 'stretch',
+                  }}
+                >
+                  {allHorizontalSections.map((section, idx) => {
+                    const isOddFinalSection =
+                      allHorizontalSections.length % 2 === 1 &&
+                      idx === allHorizontalSections.length - 1;
+                    const isLeftColumn = idx % 2 === 0 && !isOddFinalSection;
+                    const hasPreviousRow = idx >= 2 && !isOddFinalSection;
+                    const hasPreviousMobileRow = idx > 0 && !isOddFinalSection;
 
-                {/* Dynamic optional sections (AI-generated) */}
-                {plan.sections.map((section, idx) => (
-                  <Box key={`section-${section.title}-${idx}`}>
-                    <Divider sx={{ mb: 2 }} />
-                    <SectionHeader
-                      icon={
-                        <WidgetsOutlinedIcon
-                          fontSize="small"
-                          color="primary"
-                        />
-                      }
-                      title={
-                        <HighlightedText
-                          text={section.title}
-                          query={query}
-                          messageId={messageId}
-                        />
-                      }
-                    />
-                    <DynamicSection
-                      section={section}
-                      query={query}
-                      messageId={messageId}
-                    />
-                  </Box>
-                ))}
-
-                {/* Risks (mandatory) */}
-                {plan.risks.length > 0 && (
-                  <>
-                    <Divider />
-                    <Box>
-                      <SectionHeader
-                        icon={
-                          <WarningAmberOutlinedIcon
-                            fontSize="small"
-                            color="warning"
-                          />
-                        }
-                        title="Risks"
-                      />
-                      <Stack spacing={1}>
-                        {plan.risks.map((risk, idx) => (
-                          <Stack
-                            key={`${risk.title}-${idx}`}
-                            direction="row"
-                            spacing={1}
-                            sx={{ alignItems: 'flex-start' }}
-                          >
-                            <WarningAmberOutlinedIcon
-                              fontSize="small"
-                              color={severityColor(risk.severity)}
-                              sx={{ mt: 0.25 }}
-                            />
-                            <Box>
-                              <Typography
-                                variant="body2"
-                                sx={{ fontWeight: 600 }}
-                              >
-                                <HighlightedText
-                                  text={risk.title}
-                                  query={query}
-                                  messageId={messageId}
-                                />
-                              </Typography>
-                              {risk.description && (
-                                <Typography
-                                  variant="caption"
-                                  color="text.secondary"
-                                  sx={{ display: 'block' }}
-                                >
-                                  <HighlightedText
-                                    text={risk.description}
-                                    query={query}
-                                    messageId={messageId}
-                                  />
-                                </Typography>
-                              )}
-                            </Box>
-                          </Stack>
-                        ))}
-                      </Stack>
+                    return (
+                      <Box
+                        key={section.key}
+                        sx={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'flex-start',
+                          minWidth: 0,
+                          width: '100%',
+                          boxSizing: 'border-box',
+                          px: { xs: 1, sm: 2 },
+                          py: 2,
+                          gridColumn: isOddFinalSection ? '1 / -1' : 'auto',
+                          justifySelf: isOddFinalSection ? 'center' : 'stretch',
+                          borderRight: {
+                            xs: 0,
+                            sm: isLeftColumn
+                              ? `1px solid ${dividerColor}`
+                              : 0,
+                          },
+                          borderTop: {
+                            xs: hasPreviousMobileRow
+                              ? `1px solid ${dividerColor}`
+                              : 0,
+                            sm: hasPreviousRow
+                              ? `1px solid ${dividerColor}`
+                              : 0,
+                          },
+                        }}
+                      >
+                        {section.content}
+                      </Box>
+                    );
+                  })}
+                </Box>
+              ) : (
+                <Stack
+                  key="vertical-sections"
+                  spacing={2}
+                  sx={{ alignItems: 'center' }}
+                >
+                  {detailSections.map((section) => (
+                    <Box key={section.key} sx={{ width: '100%' }}>
+                      <Divider sx={{ mb: 2, width: '100%' }} />
+                      {section.content}
                     </Box>
-                  </>
-                )}
-              </Stack>
+                  ))}
+                </Stack>
+              )}
             </Box>
           </Box>
         </Stack>

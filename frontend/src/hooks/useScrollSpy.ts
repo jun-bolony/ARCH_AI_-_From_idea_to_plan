@@ -18,8 +18,8 @@
 //     the top of the visible area.
 //   - BAND_TOP_OFFSET_PX (16px) is deliberately larger than the
 //     scroll-margin-top applied to row wrappers (8px), so a row that
-//     was just scrolled to via scrollIntoView({ block: 'start' })
-//     is immediately recognized as active.
+//     was just scrolled to via scrollIntoView({ block: 'start' }) is
+//     immediately recognized as active.
 //   - rAF throttling coalesces bursts of scroll events (including the
 //     many events emitted during a smooth scroll) into at most one
 //     recomputation per animation frame.
@@ -27,6 +27,18 @@
 //     a detached DOM node all result in a no-op with activeId staying
 //     null (or falling back to the first anchor when the feed is at
 //     the very top).
+//   - v0.17.6: added a bottom-of-scroll special case. When the feed
+//     is scrolled to (or within BOTTOM_THRESHOLD_PX of) the bottom,
+//     the last anchor is reported as active regardless of its top
+//     edge. Without this branch the last marker could never become
+//     active: when the final turn is shorter than the scroll
+//     viewport (which is the common case - a short answer or a
+//     collapsed IdeaCard), its top edge never crosses the band top
+//     at max scroll, so the previous anchor always won the loop.
+//     The layout restructure in v0.16.4 (scrollbar moved to an outer
+//     Box, input moved out of the scroll container) removed the
+//     incidental "tail" content below the last turn that used to
+//     mask the bug.
 
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
@@ -37,6 +49,14 @@ import type { RefObject } from 'react';
 // just scrolled to via scrollIntoView({ block: 'start' }) is
 // immediately recognized as active.
 const BAND_TOP_OFFSET_PX = 16;
+
+// Distance from the bottom edge at which the feed is considered
+// "scrolled to the bottom". Larger than the sub-pixel rounding error
+// of smooth-scroll and integer scrollTop, so both settle inside the
+// threshold. Also used as the minimum maxScrollTop required to enable
+// the bottom-of-scroll special case, so an unscrollable feed keeps
+// the original behavior.
+const BOTTOM_THRESHOLD_PX = 24;
 
 export function useScrollSpy(
   anchorIds: string[],
@@ -70,6 +90,30 @@ export function useScrollSpy(
     // visible area.
     const compute = (): void => {
       rafRef.current = null;
+
+      // Bottom-of-scroll special case (v0.17.6). At max scroll the
+      // last anchor's row stays below the band top whenever the last
+      // turn is shorter than the scroll viewport - which is the
+      // common case (a short answer or a collapsed IdeaCard). Without
+      // this branch the previous anchor would be reported as active
+      // even when the user is sitting at the very bottom, and
+      // clicking the last marker (scrollIntoView clamps to
+      // maxScrollTop) would also leave the previous marker lit.
+      // Reporting the last anchor when the feed is within
+      // BOTTOM_THRESHOLD_PX of the bottom matches the standard
+      // DeepSeek / GitHub / Notion scroll-spy behavior and does not
+      // affect the top or middle markers: for those, scrollTop stays
+      // well above maxScrollTop - BOTTOM_THRESHOLD_PX and the
+      // original band-based logic runs unchanged.
+      const maxScrollTop = root.scrollHeight - root.clientHeight;
+      const atBottom =
+        maxScrollTop > BOTTOM_THRESHOLD_PX &&
+        root.scrollTop >= maxScrollTop - BOTTOM_THRESHOLD_PX;
+
+      if (atBottom) {
+        setActiveId(anchorIds[anchorIds.length - 1] ?? null);
+        return;
+      }
 
       const rootRect = root.getBoundingClientRect();
       const bandTopPx = rootRect.top + BAND_TOP_OFFSET_PX;

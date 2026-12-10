@@ -10,6 +10,8 @@
 //   - return "summary" as a single paragraph string instead of an array
 //     of bullets (legacy Stage 4 shape),
 //   - omit the AI-generated "title" (legacy sessions produced before
+//     the field was introduced),
+//   - omit the localised "labels" object (legacy sessions produced before
 //     the field was introduced).
 //
 // This module:
@@ -22,7 +24,9 @@
 //   5. Normalizes "summary" into a string[] (Stage 5 bullet list).
 //   6. Normalizes "title" into a non-empty string, falling back to the
 //      previous hard-coded header for legacy payloads.
-//   7. Returns null when the content cannot be interpreted at all,
+//   7. Normalizes "labels" into a three-key object, falling back to the
+//      classic English titles for legacy payloads.
+//   8. Returns null when the content cannot be interpreted at all,
 //      so the caller can fall back to plain Markdown rendering.
 
 import type {
@@ -50,6 +54,15 @@ const toStringArray = (value: unknown): string[] =>
 // byte-for-byte so old sessions keep rendering the same way.
 const DEFAULT_PLAN_TITLE = 'Development Plan';
 
+// Fallback labels used for legacy plan payloads that predate the
+// localised labels field. Matches the previous hard-coded section
+// headers so old sessions keep rendering the same way.
+const DEFAULT_PLAN_LABELS = {
+  summary: 'Summary',
+  stack: 'Tech Stack',
+  risks: 'Risks',
+} as const;
+
 // ---------------------------------------------------------------------------
 // Title parsing (AI-generated plan header)
 // ---------------------------------------------------------------------------
@@ -59,6 +72,32 @@ function parseTitle(value: unknown): string {
     return value;
   }
   return DEFAULT_PLAN_TITLE;
+}
+
+// ---------------------------------------------------------------------------
+// Labels parsing (localised fixed section headers)
+// ---------------------------------------------------------------------------
+
+function parseLabels(value: unknown): {
+  summary: string;
+  stack: string;
+  risks: string;
+} {
+  if (!value || typeof value !== 'object') {
+    return { ...DEFAULT_PLAN_LABELS };
+  }
+  const candidate = value as Record<string, unknown>;
+  return {
+    summary: isString(candidate.summary)
+      ? candidate.summary
+      : DEFAULT_PLAN_LABELS.summary,
+    stack: isString(candidate.stack)
+      ? candidate.stack
+      : DEFAULT_PLAN_LABELS.stack,
+    risks: isString(candidate.risks)
+      ? candidate.risks
+      : DEFAULT_PLAN_LABELS.risks,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -449,6 +488,7 @@ function parsePlan(candidate: Record<string, unknown>): ProjectPlan | null {
   return {
     kind: 'plan',
     title: parseTitle(candidate.title),
+    labels: parseLabels(candidate.labels),
     summary,
     stack,
     sections,

@@ -25,6 +25,8 @@
 //     overflow.
 //   - Both boxes share the same breakpoint map so the closed -> open
 //     transition lands exactly on the visible panel width.
+//   - The visible panel is 300px wide on sm+ and scales down on narrow
+//     viewports without exceeding the available screen width.
 //   - visibility follows `open` without a transition: while collapsed
 //     the panel is removed from the tab order and from assistive
 //     technologies, which keeps keyboard navigation clean.
@@ -33,7 +35,7 @@
 //   - Feedback radio group (any / liked / disliked / unrated)
 //   - Kind radio group (any / plan / answer)
 //   - Mode radio group (any / single / compare)
-//   - Integrity radio group (any / complete / orphaned)
+//   - Integrity radio group (any / complete / orphaned) with help tooltips
 //   - Model checkbox list (only models actually present in the
 //     session are offered)
 //   - Total tokens per turn: dual-range slider with a histogram and
@@ -76,9 +78,11 @@ import {
   IconButton,
   Radio,
   RadioGroup,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import RangeFilterControl from './RangeFilterControl';
 import type { RangeMark } from './RangeFilterControl';
@@ -115,6 +119,60 @@ interface FilterSidebarProps {
 // Lower bound used when computing the slider upper bound. Guarantees
 // a usable slider even for an empty or tiny session.
 const SLIDER_BOUND_FLOOR = 1000;
+
+// The sidebar is reduced to 255px and still shrinks on very narrow
+// viewports to avoid forcing horizontal page overflow.
+const SIDEBAR_WIDTH = 255;
+const SIDEBAR_WIDTH_SX = {
+  xs: `min(85vw, ${SIDEBAR_WIDTH}px)`,
+  sm: `${SIDEBAR_WIDTH}px`,
+} as const;
+
+// Center section headings without changing option-label alignment.
+const FILTER_SECTION_TITLE_SX = {
+  mb: 0.5,
+  width: '100%',
+  textAlign: 'center',
+} as const;
+
+// Allow option labels to wrap while keeping each control aligned.
+const FILTER_OPTION_SX = {
+  m: 0,
+  width: '100%',
+  minWidth: 0,
+  alignItems: 'center',
+  '& .MuiFormControlLabel-label': {
+    display: 'block',
+    flex: 1,
+    minWidth: 0,
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
+    textAlign: 'left',
+  },
+} as const;
+
+// Keep both numeric range controls inside the sidebar's available width.
+const RANGE_CONTROL_SX = {
+  width: '100%',
+  '& .MuiTypography-root:first-of-type': {
+    width: '100%',
+    textAlign: 'center',
+  },
+  minWidth: 0,
+  maxWidth: '100%',
+  '& .MuiTextField-root': {
+    flex: '1 1 0%',
+    minWidth: 0,
+    maxWidth: '100%',
+  },
+  '& .MuiInputBase-root': { width: '100%', minWidth: 0 },
+  '& .MuiSlider-root': {
+    width: '100%',
+    minWidth: 0,
+    maxWidth: '100%',
+    boxSizing: 'border-box',
+  },
+} as const;
 
 function FilterSidebar({
   open,
@@ -197,8 +255,9 @@ function FilterSidebar({
         // Animated shell: the width drives the layout shift of the
         // sibling feed. overflow: hidden clips the inner content so
         // the panel appears to slide in from the left edge.
-        width: open ? { xs: '85vw', sm: 340 } : 0,
+        width: open ? SIDEBAR_WIDTH_SX : 0,
         flexShrink: 0,
+        boxSizing: 'border-box',
         height: '100%',
         overflow: 'hidden',
         // Keep the collapsed panel out of the tab order and away from
@@ -219,8 +278,12 @@ function FilterSidebar({
           // so the closed -> open transition lands exactly on the
           // visible panel. The flex column layout is what Drawer used
           // to provide.
-          width: { xs: '85vw', sm: 340 },
+          width: SIDEBAR_WIDTH_SX,
+          maxWidth: '100%',
+          minWidth: 0,
           height: '100%',
+          boxSizing: 'border-box',
+          overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
           borderRight: 1,
@@ -253,37 +316,49 @@ function FilterSidebar({
             display: 'flex',
             flexDirection: 'column',
             gap: 2,
+            width: '100%',
+            minWidth: 0,
+            boxSizing: 'border-box',
+            // Inherit the shared scrollbar styles from styles/scrollbar.ts.
+            // Horizontal scrolling is intentionally disabled.
             overflowY: 'auto',
+            overflowX: 'hidden',
+            textAlign: 'left',
             flex: 1,
             minHeight: 0,
           }}
         >
           <Box>
-            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+            <Typography variant="subtitle2" sx={FILTER_SECTION_TITLE_SX}>
               Feedback
             </Typography>
             <RadioGroup
+              sx={{ width: '100%', minWidth: 0 }}
               value={filters.feedback}
               onChange={(event) =>
                 handleFeedbackChange(event.target.value as FeedbackFilter)
               }
             >
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="any"
                 control={<Radio size="small" />}
                 label="Any"
               />
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="liked"
                 control={<Radio size="small" />}
                 label="Liked"
               />
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="disliked"
                 control={<Radio size="small" />}
                 label="Disliked"
               />
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="unrated"
                 control={<Radio size="small" />}
                 label="Unrated"
@@ -294,26 +369,30 @@ function FilterSidebar({
           <Divider />
 
           <Box>
-            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+            <Typography variant="subtitle2" sx={FILTER_SECTION_TITLE_SX}>
               Kind
             </Typography>
             <RadioGroup
+              sx={{ width: '100%', minWidth: 0 }}
               value={filters.kind}
               onChange={(event) =>
                 handleKindChange(event.target.value as KindFilter)
               }
             >
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="any"
                 control={<Radio size="small" />}
                 label="Any"
               />
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="plan"
                 control={<Radio size="small" />}
                 label="Plan"
               />
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="answer"
                 control={<Radio size="small" />}
                 label="Answer"
@@ -324,26 +403,30 @@ function FilterSidebar({
           <Divider />
 
           <Box>
-            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+            <Typography variant="subtitle2" sx={FILTER_SECTION_TITLE_SX}>
               Mode
             </Typography>
             <RadioGroup
+              sx={{ width: '100%', minWidth: 0 }}
               value={filters.mode}
               onChange={(event) =>
                 handleModeChange(event.target.value as ModeFilter)
               }
             >
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="any"
                 control={<Radio size="small" />}
                 label="Any"
               />
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="single"
                 control={<Radio size="small" />}
                 label="Single model"
               />
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="compare"
                 control={<Radio size="small" />}
                 label="Compare pair"
@@ -354,29 +437,85 @@ function FilterSidebar({
           <Divider />
 
           <Box>
-            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+            <Typography variant="subtitle2" sx={FILTER_SECTION_TITLE_SX}>
               Integrity
             </Typography>
             <RadioGroup
+              sx={{ width: '100%', minWidth: 0 }}
               value={filters.integrity}
               onChange={(event) =>
                 handleIntegrityChange(event.target.value as IntegrityFilter)
               }
             >
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="any"
                 control={<Radio size="small" />}
                 label="All"
               />
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="complete"
                 control={<Radio size="small" />}
-                label="Complete (question + answer)"
+                label={
+                  <Box
+                    component="span"
+                    sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
+                  >
+                    Complete
+                    <Tooltip
+                      title="A turn with a user question and at least one assistant reply."
+                      placement="right"
+                      arrow
+                    >
+                      <Box
+                        component="span"
+                        role="img"
+                        aria-label="About complete turns"
+                        sx={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          color: 'info.main',
+                          cursor: 'help',
+                        }}
+                      >
+                        <InfoOutlinedIcon sx={{ fontSize: 16 }} />
+                      </Box>
+                    </Tooltip>
+                  </Box>
+                }
               />
               <FormControlLabel
+                sx={FILTER_OPTION_SX}
                 value="orphaned"
                 control={<Radio size="small" />}
-                label="Orphaned (missing pair)"
+                label={
+                  <Box
+                    component="span"
+                    sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
+                  >
+                    Orphaned
+                    <Tooltip
+                      title="A user request without a reply, or a reply whose user request no longer exists."
+                      placement="right"
+                      arrow
+                    >
+                      <Box
+                        component="span"
+                        role="img"
+                        aria-label="About orphaned turns"
+                        sx={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          color: 'info.main',
+                          cursor: 'help',
+                        }}
+                      >
+                        <InfoOutlinedIcon sx={{ fontSize: 16 }} />
+                      </Box>
+                    </Tooltip>
+                  </Box>
+                }
               />
             </RadioGroup>
           </Box>
@@ -384,7 +523,7 @@ function FilterSidebar({
           <Divider />
 
           <Box>
-            <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+            <Typography variant="subtitle2" sx={FILTER_SECTION_TITLE_SX}>
               Models
             </Typography>
             {availableModels.length === 0 ? (
@@ -392,9 +531,10 @@ function FilterSidebar({
                 No models in this session yet.
               </Typography>
             ) : (
-              <FormGroup>
+              <FormGroup sx={{ width: '100%', minWidth: 0 }}>
                 {availableModels.map((modelId) => (
                   <FormControlLabel
+                    sx={FILTER_OPTION_SX}
                     key={modelId}
                     control={
                       <Checkbox
@@ -412,27 +552,31 @@ function FilterSidebar({
 
           <Divider />
 
-          <RangeFilterControl
-            label="Total tokens per turn"
-            boundMin={0}
-            boundMax={tokenBoundMax}
-            minValue={filters.minTokens}
-            maxValue={filters.maxTokens}
-            onRangeChange={handleTokensRangeChange}
-            marks={tokenMarks}
-          />
+          <Box sx={RANGE_CONTROL_SX}>
+            <RangeFilterControl
+              label="Total tokens per turn"
+              boundMin={0}
+              boundMax={tokenBoundMax}
+              minValue={filters.minTokens}
+              maxValue={filters.maxTokens}
+              onRangeChange={handleTokensRangeChange}
+              marks={tokenMarks}
+            />
+          </Box>
 
           <Divider />
 
-          <RangeFilterControl
-            label="Max latency per turn (ms)"
-            boundMin={0}
-            boundMax={latencyBoundMax}
-            minValue={filters.minLatency}
-            maxValue={filters.maxLatency}
-            onRangeChange={handleLatencyRangeChange}
-            marks={latencyMarks}
-          />
+          <Box sx={RANGE_CONTROL_SX}>
+            <RangeFilterControl
+              label="Max latency per turn (ms)"
+              boundMin={0}
+              boundMax={latencyBoundMax}
+              minValue={filters.minLatency}
+              maxValue={filters.maxLatency}
+              onRangeChange={handleLatencyRangeChange}
+              marks={latencyMarks}
+            />
+          </Box>
         </Box>
 
         <Divider />
@@ -443,6 +587,8 @@ function FilterSidebar({
             gap: 1,
             justifyContent: 'space-between',
             alignItems: 'center',
+            minWidth: 0,
+            boxSizing: 'border-box',
           }}
         >
           <Typography variant="caption" color="text.secondary">
