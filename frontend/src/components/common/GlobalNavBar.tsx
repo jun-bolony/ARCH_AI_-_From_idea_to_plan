@@ -96,7 +96,11 @@ function GlobalNavBar({
         gap: 2,
         borderBottom: '1px solid rgba(190, 211, 232, 0.22)',
         background:
+<<<<<<< HEAD
           'linear-gradient(105deg, #546982 0%, #05264F 50%, #00141E 100%)',
+=======
+          'linear-gradient(105deg, #5A708B 0%, #05264F 42%, #05264F 76%, #000102 100%)',
+>>>>>>> b66f7e8bc40feb144276842c3e332c4cace0f7ff
         flexShrink: 0,
         boxSizing: 'border-box',
         color: '#f5f8fc',
