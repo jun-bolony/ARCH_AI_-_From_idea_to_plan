@@ -82,11 +82,7 @@ import type { UIMessage } from './types/chat';
 import type { PromptSettings } from './utils/promptStorage';
 
 const PAGE_GRADIENT =
-<<<<<<< HEAD
   'linear-gradient(112deg, #566C88 0%, #05264F 55%, #000C19 100%)';
-=======
-  'linear-gradient(112deg, #566C88 0%, #2B4769 27%, #05264F 49%, #05264F 74%, #000C19 100%)';
->>>>>>> b66f7e8bc40feb144276842c3e332c4cace0f7ff
 
 const theme = createTheme({
   palette: {

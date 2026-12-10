@@ -2155,11 +2155,7 @@ function ChatPage({
     boxSizing: 'border-box',
     overflow: 'hidden',
     border: '1px solid rgba(115, 190, 190, 0.44)',
-<<<<<<< HEAD
     borderRadius: '80px',
-=======
-    borderRadius: '6px',
->>>>>>> b66f7e8bc40feb144276842c3e332c4cace0f7ff
     background:
       'linear-gradient(110deg, rgba(5, 48, 65, 0.82) 0%, rgba(5, 39, 61, 0.9) 100%)',
     boxShadow: 'none',
