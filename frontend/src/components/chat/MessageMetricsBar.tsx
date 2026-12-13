@@ -30,8 +30,9 @@
 // Layout update (markers 1 & 2):
 //   - Thumbs up / down are grouped on the left.
 //   - Metrics (latency + tokens) are centered.
-//   - Action buttons (copy, regenerate, export, delete) are grouped
-//     on the right.
+//   - Action buttons (copy, diagram, regenerate, export, delete) are grouped
+//     on the right. The rating and utility button groups can be revealed
+//     independently of the always-visible center metrics.
 //   - All action buttons share the same size and color as the
 //     regenerate button.
 //
@@ -39,9 +40,14 @@
 //   - Action buttons color changed to 'inherit' to match inactive
 //     thumbs up/down buttons.
 //   - Gap between action buttons reduced from 0.5 to 0.33.
+// v0.18.17:
+//   - Action buttons are reduced to 20px targets with 14px icons.
+//   - A plan-only architecture diagram action is available between Copy
+//     and Regenerate.
 
 import { Box, IconButton, Tooltip, Typography } from '@mui/material';
 import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
+import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined';
@@ -49,6 +55,13 @@ import ThumbDownOutlinedIcon from '@mui/icons-material/ThumbDownOutlined';
 import ThumbUpOutlinedIcon from '@mui/icons-material/ThumbUpOutlined';
 import type { MessageFeedback, MessageMetrics } from '../../types/chat';
 import { formatLatency } from '../../pages/chatPageHelpers';
+
+const compactIconButtonSx = {
+  p: '3px',
+  '& .MuiSvgIcon-root': {
+    fontSize: '20px',
+  },
+};
 
 interface MessageMetricsBarProps {
   metrics: MessageMetrics;
@@ -62,6 +75,8 @@ interface MessageMetricsBarProps {
   canRegenerate?: boolean;
   // Action triggers for copy, export and delete.
   onCopy?: () => void;
+  // Opens the architecture diagram for this specific plan.
+  onOpenDiagram?: () => void;
   onExport?: () => void;
   onDelete?: () => void;
 }
@@ -73,6 +88,7 @@ export default function MessageMetricsBar({
   onRegenerate,
   canRegenerate,
   onCopy,
+  onOpenDiagram,
   onExport,
   onDelete,
 }: MessageMetricsBarProps) {
@@ -102,6 +118,7 @@ export default function MessageMetricsBar({
     >
       {/* Left side: Rating buttons */}
       <Box
+        className="assistant-action-buttons"
         sx={{
           display: 'flex',
           alignItems: 'center',
@@ -116,6 +133,7 @@ export default function MessageMetricsBar({
             onClick={handleLike}
             aria-label="Mark response as helpful"
             sx={{
+              ...compactIconButtonSx,
               color: feedback === 'saved' ? 'success.main' : 'inherit',
             }}
           >
@@ -129,6 +147,7 @@ export default function MessageMetricsBar({
             onClick={handleDislike}
             aria-label="Mark response as not helpful"
             sx={{
+              ...compactIconButtonSx,
               color: feedback === 'dismissed' ? 'error.main' : 'inherit',
             }}
           >
@@ -166,12 +185,13 @@ export default function MessageMetricsBar({
 
       {/* Right side: Action buttons */}
       <Box
+        className="assistant-action-buttons"
         sx={{
           display: 'flex',
           alignItems: 'center',
           flex: 1,
           justifyContent: 'flex-end',
-          gap: 0.33,
+          gap: 0.16,
           minWidth: 'max-content',
         }}
       >
@@ -181,9 +201,22 @@ export default function MessageMetricsBar({
               size="small"
               onClick={onCopy}
               aria-label="Copy as Markdown"
-              sx={{ color: 'inherit' }}
+              sx={{ ...compactIconButtonSx, color: 'inherit' }}
             >
               <ContentCopyOutlinedIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        ) : null}
+
+        {onOpenDiagram ? (
+          <Tooltip title="View architecture diagram">
+            <IconButton
+              size="small"
+              onClick={onOpenDiagram}
+              aria-label="View architecture diagram"
+              sx={{ ...compactIconButtonSx, color: 'inherit' }}
+            >
+              <AccountTreeOutlinedIcon fontSize="small" />
             </IconButton>
           </Tooltip>
         ) : null}
@@ -206,7 +239,7 @@ export default function MessageMetricsBar({
                     ? 'Regenerate disabled: no matching request'
                     : 'Regenerate response'
                 }
-                sx={{ color: 'inherit' }}
+                sx={{ ...compactIconButtonSx, color: 'inherit' }}
               >
                 <RefreshOutlinedIcon fontSize="small" />
               </IconButton>
@@ -220,7 +253,7 @@ export default function MessageMetricsBar({
               size="small"
               onClick={onExport}
               aria-label="Export this message"
-              sx={{ color: 'inherit' }}
+              sx={{ ...compactIconButtonSx, color: 'inherit' }}
             >
               <DownloadOutlinedIcon fontSize="small" />
             </IconButton>
@@ -233,7 +266,7 @@ export default function MessageMetricsBar({
               size="small"
               onClick={onDelete}
               aria-label="Delete message"
-              sx={{ color: 'inherit' }}
+              sx={{ ...compactIconButtonSx, color: 'inherit' }}
             >
               <DeleteOutlinedIcon fontSize="small" />
             </IconButton>

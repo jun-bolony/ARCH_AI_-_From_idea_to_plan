@@ -33,6 +33,10 @@ import type { ReactNode } from 'react';
 import { Box, Chip, Popover, Typography } from '@mui/material';
 import type { ModelLimitRule } from '../../hooks/useQuotaStatus';
 
+// Customize these values to adjust the quota badge text and border colors.
+const QUOTA_BADGE_TEXT_COLOR = '#ffffff';
+const QUOTA_BADGE_BORDER_COLOR = 'rgba(255, 255, 255, 0.3)';
+
 export interface ModelQuotaEntry {
   model: string;
   label: string;
@@ -107,7 +111,15 @@ export default function ModelQuotaBadge({
         color={color}
         label={`${remaining} / ${limit.perIpMax}`}
         onClick={handleOpen}
-        sx={{ cursor: 'pointer' }}
+        sx={{
+          cursor: 'pointer',
+          '& .MuiChip-label': {
+            color: QUOTA_BADGE_TEXT_COLOR,
+          },
+          '&.MuiChip-outlined, &.MuiChip-outlined:hover': {
+            borderColor: QUOTA_BADGE_BORDER_COLOR,
+          },
+        }}
         aria-label={`Daily quota for ${label} (${model}): ${remaining} of ${limit.perIpMax} requests left`}
       />
       <Popover

@@ -95,6 +95,7 @@ import type {
 } from '../../utils/chatFilters';
 import { DEFAULT_FILTERS } from '../../utils/chatFilters';
 import { getModelLabel } from '../../pages/chatPageHelpers';
+import { glassBackdropSx } from '../../styles/glass';
 
 interface FilterSidebarProps {
   open: boolean;
@@ -289,6 +290,10 @@ function FilterSidebar({
           borderRight: 1,
           borderColor: 'divider',
           bgcolor: 'background.paper',
+          backgroundImage:
+            'linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.02) 100%)',
+          ...glassBackdropSx,
+          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
         }}
       >
         <Box

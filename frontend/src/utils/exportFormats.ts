@@ -1,3 +1,4 @@
+// v0.18.20: emit top-to-bottom Mermaid flowcharts for square diagram previews.
 // Pure formatting helpers for exporting chat sessions and parsed plans
 // to working artifacts (Markdown, JSON, README, Mermaid diagram).
 //
@@ -125,13 +126,13 @@ export function planToReadme(plan: ProjectPlan): string {
   return planToMarkdown(plan, 1);
 }
 
-// Renders the plan as a Mermaid "graph TD" diagram. The root node is
-// labelled with the AI-generated plan title and links to every stack
+// Renders the plan as a top-to-bottom Mermaid flowchart suited to a square
+// viewport. The root node is labelled with the AI-generated plan title and links to every stack
 // area; each area links to its options. Sections are linked from a
 // shared "Sections" node.
 export function planToMermaid(plan: ProjectPlan): string {
   const lines: string[] = [
-    'graph TD',
+    'flowchart TB',
     `  root["${escapeMermaidLabel(plan.title)}"]`,
   ];
 

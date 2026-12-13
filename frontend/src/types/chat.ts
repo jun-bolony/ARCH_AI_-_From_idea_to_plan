@@ -163,12 +163,16 @@ export type ProjectResponse = ProjectPlan | ProjectAnswer;
 // Model registry (v0.15.1: static + dynamic).
 // ---------------------------------------------------------------------------
 
+// v0.18.18: provider identifiers are used only for model-selector presentation.
+export type ModelProvider = 'groq' | 'google' | 'openrouter';
+
 // Shape of one entry in the model selector. Used by AVAILABLE_MODELS
 // (static Groq + Google), by the model registry (which merges dynamic
 // OpenRouter entries), and by the useOpenRouterModels hook.
 export interface AvailableModel {
   value: string;
   label: string;
+  provider?: ModelProvider;
 }
 
 // Static models shown in the model selector. Kept in sync with
@@ -198,11 +202,35 @@ export interface AvailableModel {
 //     the model no longer exists upstream.
 export const AVAILABLE_MODELS: readonly AvailableModel[] = [
   // Groq
-  { value: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B (Groq)' },
-  { value: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B (Groq)' },
-  { value: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B (Groq)' },
+  {
+    value: 'openai/gpt-oss-120b',
+    label: 'GPT-OSS 120B',
+    provider: 'groq',
+  },
+  {
+    value: 'openai/gpt-oss-20b',
+    label: 'GPT-OSS 20B',
+    provider: 'groq',
+  },
+  {
+    value: 'qwen/qwen3.8-27b',
+    label: 'Qwen 3.8 27B',
+    provider: 'groq',
+  },
   // Google
-  { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Google)' },
-  { value: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Google)' },
-  { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Google)' },
+  {
+    value: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash',
+    provider: 'google',
+  },
+  {
+    value: 'gemini-3.6-flash',
+    label: 'Gemini 3.6 Flash',
+    provider: 'google',
+  },
+  {
+    value: 'gemini-3.5-flash',
+    label: 'Gemini 3.5 Flash',
+    provider: 'google',
+  },
 ];

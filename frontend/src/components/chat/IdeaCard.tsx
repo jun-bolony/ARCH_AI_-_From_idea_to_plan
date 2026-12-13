@@ -37,7 +37,12 @@
 //     highlighted the same way as every other user-facing string.
 //
 // Sticky header (when expanded):
-//   - The header is sticky while the card is expanded.
+//   - The header is sticky while the card is expanded and stays below the
+//     overlaid global navigation bar.
+//   - The header uses the shared glass backdrop configuration so it can
+//     blur scrolling card content behind the sticky surface.
+//   - The outer Card does not apply backdrop-filter because doing so would
+//     create a backdrop root and restrict the header's backdrop sampling.
 //   - The sticky constraint is automatically bounded by the Card.
 //   - MUI Card overflow is set to 'clip' so sticky continues to track the
 //     outer feed scrollport.
@@ -93,6 +98,10 @@ import type {
   ProjectPlan,
   ProjectSection,
 } from '../../types/chat';
+import {
+  GLASS_SURFACE_OPACITY,
+  glassBackdropSx,
+} from '../../styles/glass';
 
 const HORIZONTAL_ARROW_TRANSITION_MS = 400;
 const HORIZONTAL_LAYOUT_TRANSITION_MS = 500;
@@ -548,14 +557,18 @@ function IdeaCardComponent({
     <Card
       variant="outlined"
       sx={{
-        bgcolor: '#27456b',
-        backgroundImage: 'none',
-        borderRadius: '6px',
+        bgcolor: `rgba(39, 69, 107, ${GLASS_SURFACE_OPACITY})`,
+        backgroundImage: [
+          'linear-gradient(135deg, rgba(255, 255, 255, 0.04) 0%, ',
+          'rgba(255, 255, 255, 0.012) 48%, rgba(8, 31, 55, 0.06) 100%)',
+        ].join(''),
+        borderRadius: '12px',
         maxWidth: horizontalExpanded ? 1000 : 430,
         width: '100%',
         mx: 'auto',
-        borderColor: 'rgba(169, 195, 222, 0.48)',
-        boxShadow: '0 8px 24px rgba(0, 13, 31, 0.12)',
+        borderColor: 'rgba(169, 195, 222, 0.3)',
+        boxShadow:
+          '0 10px 28px rgba(0, 13, 31, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.1)',
         overflow: 'clip',
         transition: transitionEnabled
           ? `max-width ${HORIZONTAL_LAYOUT_TRANSITION_MS}ms ease`
@@ -565,10 +578,15 @@ function IdeaCardComponent({
       <Box
         sx={{
           position: isExpanded ? 'sticky' : 'static',
-          top: 0,
-          zIndex: 1,
-          background: 'linear-gradient(105deg, rgba(78, 75, 116, 0.94) 0%, rgba(50, 74, 111, 0.98) 56%, rgba(39, 69, 107, 0.98) 100%)',
+          top: 'var(--global-nav-bar-height, 38px)',
+          zIndex: 2,
+          background: [
+            `linear-gradient(105deg, rgba(78, 75, 116, ${GLASS_SURFACE_OPACITY}) 0%, `,
+            `rgba(50, 74, 111, ${GLASS_SURFACE_OPACITY}) 56%, rgba(39, 69, 107, ${GLASS_SURFACE_OPACITY}) 100%)`,
+          ].join(''),
+          ...glassBackdropSx,
           borderBottom: `1px solid ${dividerColor}`,
+          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.1)',
         }}
       >
         <Stack direction="row" sx={{ alignItems: 'center', minWidth: 0 }}>
@@ -720,7 +738,16 @@ function IdeaCardComponent({
         <Divider sx={{ borderColor: dividerColor }} />
       </Box>
 
-      <CardContent sx={{ backgroundColor: '#27456b', px: 2, py: 2 }}>
+      <CardContent
+        sx={{
+          backgroundColor: `rgba(39, 69, 107, ${GLASS_SURFACE_OPACITY})`,
+          backgroundImage:
+            'linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent)',
+          ...glassBackdropSx,
+          px: 2,
+          py: 2,
+        }}
+      >
         <Stack spacing={2} sx={{ alignItems: 'center' }}>
           {!horizontalExpanded ? summarySection : null}
 

@@ -58,11 +58,10 @@ function toAvailableModels(data: unknown): AvailableModel[] {
     if (typeof id !== 'string' || id.length === 0) {
       continue;
     }
-    const label =
-      typeof name === 'string' && name.length > 0
-        ? `${name} (OpenRouter)`
-        : `${id} (OpenRouter)`;
-    result.push({ value: id, label });
+    const rawLabel =
+      typeof name === 'string' && name.length > 0 ? name : id;
+    const label = rawLabel.replace(/\s*\((?:Groq|Google|OpenRouter)\)\s*$/i, '');
+    result.push({ value: id, label, provider: 'openrouter' });
   }
   return result;
 }

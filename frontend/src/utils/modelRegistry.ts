@@ -14,12 +14,20 @@
 // module load, so labels are always available for the Groq and Google
 // models even before any network request.
 
-import { AVAILABLE_MODELS, type AvailableModel } from '../types/chat';
+import {
+  AVAILABLE_MODELS,
+  type AvailableModel,
+  type ModelProvider,
+} from '../types/chat';
 
 // value -> label. Populated at module load with the static models.
 const labels = new Map<string, string>();
+const modelProviders = new Map<string, ModelProvider>();
 for (const model of AVAILABLE_MODELS) {
   labels.set(model.value, model.label);
+  if (model.provider) {
+    modelProviders.set(model.value, model.provider);
+  }
 }
 
 // Dynamic models (currently only OpenRouter), in the order provided by
@@ -59,6 +67,11 @@ export function registerDynamicModels(models: AvailableModel[]): void {
       labels.set(model.value, model.label);
       changed = true;
     }
+    const provider = model.provider ?? 'openrouter';
+    if (modelProviders.get(model.value) !== provider) {
+      modelProviders.set(model.value, provider);
+      changed = true;
+    }
   }
 
   const newValues = new Set(models.map((m) => m.value));
@@ -91,6 +104,23 @@ export function getModelLabel(modelId: string | undefined): string {
     return '';
   }
   return labels.get(modelId) ?? modelId;
+}
+
+// Returns the provider used to render a compact brand mark beside a model.
+// Unknown legacy ids fall back to their most likely provider without
+// affecting the model id sent to the backend.
+export function getModelProvider(modelId: string): ModelProvider {
+  const registeredProvider = modelProviders.get(modelId);
+  if (registeredProvider) {
+    return registeredProvider;
+  }
+  if (modelId.startsWith('gemini-')) {
+    return 'google';
+  }
+  if (modelId.endsWith(':free')) {
+    return 'openrouter';
+  }
+  return 'groq';
 }
 
 // Returns the merged list of static + dynamic models, in the order they

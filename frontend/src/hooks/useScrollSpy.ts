@@ -13,9 +13,10 @@
 //     active state to the actual top of the feed and stays consistent
 //     in both scroll directions.
 //   - The active anchor is the LAST anchor whose top edge is at or
-//     above (rootTop + BAND_TOP_OFFSET_PX). Because anchors are in
-//     feed order, the last such anchor is the one currently occupying
-//     the top of the visible area.
+//     above (visibleTop + BAND_TOP_OFFSET_PX). visibleTop includes the
+//     scroll-padding-top reserved for the overlaid navigation bar.
+//     Because anchors are in feed order, the last such anchor is the
+//     one currently occupying the top of the visible area.
 //   - BAND_TOP_OFFSET_PX (16px) is deliberately larger than the
 //     scroll-margin-top applied to row wrappers (8px), so a row that
 //     was just scrolled to via scrollIntoView({ block: 'start' }) is
@@ -43,11 +44,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
-// Distance in pixels from the top edge of the feed at which an anchor
-// is considered to be "at the top". Must be slightly larger than the
-// scroll-margin-top used on row wrappers (8px) so that a row that was
-// just scrolled to via scrollIntoView({ block: 'start' }) is
-// immediately recognized as active.
+// Distance in pixels from the effective top edge of the feed at which
+// an anchor is considered to be "at the top". The effective edge includes
+// the scroll-padding-top reserved for the overlaid navigation bar. This
+// offset must remain slightly larger than the row scroll margin (8px) so
+// a row just reached via scrollIntoView({ block: 'start' }) is recognized.
 const BAND_TOP_OFFSET_PX = 16;
 
 // Distance from the bottom edge at which the feed is considered
@@ -116,7 +117,14 @@ export function useScrollSpy(
       }
 
       const rootRect = root.getBoundingClientRect();
-      const bandTopPx = rootRect.top + BAND_TOP_OFFSET_PX;
+      const scrollPaddingTop =
+        Number.parseFloat(
+          window
+            .getComputedStyle(root)
+            .getPropertyValue('scroll-padding-top'),
+        ) || 0;
+      const bandTopPx =
+        rootRect.top + scrollPaddingTop + BAND_TOP_OFFSET_PX;
 
       let bestId: string | null = null;
 

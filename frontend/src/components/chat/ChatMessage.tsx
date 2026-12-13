@@ -19,6 +19,7 @@ import { Box, Paper } from '@mui/material';
 import HighlightedText from './HighlightedText';
 import MarkdownContent from './MarkdownContent';
 import type { UIMessage } from '../../types/chat';
+import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../../styles/glass';
 
 interface ChatMessageProps {
   message: UIMessage;
@@ -48,8 +49,16 @@ function ChatMessageComponent({ message, query }: ChatMessageProps) {
           ...(isUser
             ? { maxWidth: { xs: '90%', sm: '80%' } }
             : { width: '100%' }),
-          bgcolor: isUser ? 'primary.main' : 'background.paper',
+          bgcolor: isUser
+            ? `rgba(143, 188, 227, ${GLASS_SURFACE_OPACITY})`
+            : 'background.paper',
           color: isUser ? 'primary.contrastText' : 'text.primary',
+          ...glassBackdropSx,
+          boxShadow: [
+            '0 8px 22px rgba(0, 10, 25, 0.16)',
+            'inset 0 0 0 1px rgba(210, 232, 250, 0.15)',
+            'inset 0 1px 0 rgba(255, 255, 255, 0.12)',
+          ].join(', '),
           borderRadius: 2,
         }}
       >

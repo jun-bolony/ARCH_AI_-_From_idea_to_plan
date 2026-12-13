@@ -53,6 +53,12 @@
 //   - User-message action buttons (Copy / Retry / Edit / Delete) are
 //     rendered under the message body (normal document flow) and become
 //     visible on hover of the parent row.
+// v0.18.19: Diff mode uses a state-colored icon button with a tooltip.
+// v0.18.17: User-message action buttons use compact 20px targets with
+// 14px icons. Plan responses expose the per-message diagram action.
+//   - Assistant action groups stay hidden until the answer area (including
+//     a small surrounding hit area) is hovered or receives keyboard focus.
+//     Session metrics remain visible independently of those action groups.
 //
 // Assistant width ownership:
 //   - MessageSideContent applies separate width constraints to plan cards
@@ -66,16 +72,15 @@ import {
   Button,
   Checkbox,
   Chip,
-  FormControlLabel,
   IconButton,
   Paper,
-  Switch,
   TextField,
   Tooltip,
 } from '@mui/material';
-import type { ChangeEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
+import DifferenceOutlinedIcon from '@mui/icons-material/DifferenceOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined';
 import ChatMessage from './ChatMessage';
@@ -89,10 +94,18 @@ import type { RenderedMessage } from '../../pages/chatPageHelpers';
 import { anchorDomId } from '../../utils/chatNavigation';
 import { computePlanHighlights } from '../../utils/diffHighlights';
 import type { PlanHighlights } from '../../utils/diffHighlights';
-import type { MessageFeedback } from '../../types/chat';
+import type { MessageFeedback, ProjectPlan } from '../../types/chat';
+import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../../styles/glass';
 
 type CardExpansionMode = 'vertical' | 'horizontal';
 type ToggleCardHandler = (id: string, mode?: CardExpansionMode) => void;
+
+const compactUserActionButtonSx = {
+  p: '3px',
+  '& .MuiSvgIcon-root': {
+    fontSize: '20px',
+  },
+};
 
 interface MessageSideContentProps {
   side: RenderedMessage;
@@ -107,6 +120,7 @@ interface MessageSideContentProps {
   selected: boolean;
   onToggleSelected: (id: string) => void;
   onStartSelectionExport: (id: string) => void;
+  onOpenDiagram: (plan: ProjectPlan) => void;
   diffHighlights?: PlanHighlights;
   hasPair: boolean;
   onRegenerate: (assistantId: string) => void;
@@ -131,6 +145,7 @@ export const MessageSideContent = memo(function MessageSideContent({
   selected,
   onToggleSelected,
   onStartSelectionExport,
+  onOpenDiagram,
   diffHighlights,
   hasPair,
   onRegenerate,
@@ -368,7 +383,9 @@ export const MessageSideContent = memo(function MessageSideContent({
           position: 'relative',
           flex: 1,
           minWidth: 0,
-          '&:hover .msg-action-row': { opacity: 1 },
+          '&:hover .msg-action-row, &:focus-within .msg-action-row': {
+            opacity: 1,
+          },
         }}
       >
         {showModelChip ? (
@@ -387,9 +404,10 @@ export const MessageSideContent = memo(function MessageSideContent({
               label={getModelLabel(message.modelId)}
               sx={{
                 color: '#dceeff',
-                backgroundColor: 'rgba(5, 32, 60, 0.78)',
-                borderColor: 'rgba(153, 195, 232, 0.62)',
-                boxShadow: 'none',
+                backgroundColor: `rgba(5, 32, 60, ${GLASS_SURFACE_OPACITY})`,
+                ...glassBackdropSx,
+                borderColor: 'rgba(153, 195, 232, 0.4)',
+                boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
                 boxSizing: 'border-box',
                 '& .MuiChip-label': {
                   px: 1,
@@ -399,20 +417,60 @@ export const MessageSideContent = memo(function MessageSideContent({
           </Box>
         ) : null}
         <Box
-          className={isUserMessage ? 'arch-user-message' : undefined}
+          className={
+            isUserMessage ? 'arch-user-message' : 'assistant-action-hover-zone'
+          }
           sx={{
             ...contentWidthSx,
+            ...(!isUserMessage
+              ? {
+                  position: 'relative',
+                  '&::before': {
+                    content: '""',
+                    position: 'absolute',
+                    inset: '-6px',
+                    zIndex: 0,
+                  },
+                  '& > *': {
+                    position: 'relative',
+                    zIndex: 1,
+                  },
+                  '& .assistant-action-buttons': {
+                    opacity: 0,
+                    pointerEvents: 'none',
+                    transition: 'opacity 0.15s ease',
+                  },
+                  '&:hover .assistant-action-buttons, &:focus-within .assistant-action-buttons': {
+                    opacity: 1,
+                    pointerEvents: 'auto',
+                  },
+                  '@media (hover: none)': {
+                    '& .assistant-action-buttons': {
+                      opacity: 1,
+                      pointerEvents: 'auto',
+                    },
+                  },
+                }
+              : {}),
             ...(isUserMessage
               ? {
                   '& .MuiPaper-root': {
-                    background:
-                      'linear-gradient(108deg, #5bd1e5 0%, #82b6ed 52%, #98a7ed 100%)',
-                    backgroundImage:
-                      'linear-gradient(108deg, #5bd1e5 0%, #82b6ed 52%, #8493E8 100%)',
-                    color: '#08233c',
-                    border: '1px solid rgba(221, 244, 255, 0.56)',
+                    background: [
+                      `linear-gradient(108deg, rgba(91, 209, 229, ${GLASS_SURFACE_OPACITY}) 0%, `,
+                      `rgba(130, 182, 237, ${GLASS_SURFACE_OPACITY}) 52%, rgba(152, 167, 237, ${GLASS_SURFACE_OPACITY}) 100%)`,
+                    ].join(''),
+                    backgroundImage: [
+                      `linear-gradient(108deg, rgba(91, 209, 229, ${GLASS_SURFACE_OPACITY}) 0%, `,
+                      `rgba(130, 182, 237, ${GLASS_SURFACE_OPACITY}) 52%, rgba(132, 147, 232, ${GLASS_SURFACE_OPACITY}) 100%)`,
+                    ].join(''),
+                    ...glassBackdropSx,
+                    color: '#ffffff',
+                    border: '1px solid rgba(221, 244, 255, 0.2)',
                     borderRadius: '12px',
-                    boxShadow: '0 6px 16px rgba(0, 12, 31, 0.12)',
+                    boxShadow: [
+                      '0 8px 20px rgba(0, 12, 31, 0.18)',
+                      'inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+                    ].join(', '),
                   },
                 }
               : {}),
@@ -427,7 +485,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                   ? {
                       minWidth: 0,
                       '& :is(.MuiStack-root, .MuiBox-root):has(> .MuiIconButton-root:nth-of-type(4)) > .MuiIconButton-root:nth-of-type(n + 2)': {
-                        marginLeft: '-3px',
+                        marginLeft: '-2px',
                       },
                     }
                   : undefined
@@ -444,6 +502,11 @@ export const MessageSideContent = memo(function MessageSideContent({
                 }
                 canRegenerate={hasPair && !anyStreaming}
                 onCopy={() => onCopy(message.id)}
+                onOpenDiagram={
+                  parsed?.kind === 'plan'
+                    ? () => onOpenDiagram(parsed)
+                    : undefined
+                }
                 onExport={() => onStartSelectionExport(message.id)}
                 onDelete={() => onDelete(message.id)}
               />
@@ -471,7 +534,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                   size="small"
                   onClick={() => onCopy(message.id)}
                   aria-label="Copy request"
-                  sx={{ color: 'inherit' }}
+                  sx={{ ...compactUserActionButtonSx, color: 'inherit' }}
                 >
                   <ContentCopyOutlinedIcon fontSize="small" />
                 </IconButton>
@@ -491,7 +554,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                     onClick={() => onRetryOrphanedUser(message.id)}
                     disabled={anyStreaming}
                     aria-label="Generate response"
-                    sx={{ color: 'inherit' }}
+                    sx={{ ...compactUserActionButtonSx, color: 'inherit' }}
                   >
                     <RefreshOutlinedIcon fontSize="small" />
                   </IconButton>
@@ -510,7 +573,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                     onClick={handleStartEdit}
                     disabled={anyStreaming}
                     aria-label="Edit message"
-                    sx={{ color: 'inherit' }}
+                    sx={{ ...compactUserActionButtonSx, color: 'inherit' }}
                   >
                     <EditOutlinedIcon fontSize="small" />
                   </IconButton>
@@ -523,7 +586,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                   size="small"
                   onClick={() => onDelete(message.id)}
                   aria-label="Delete message"
-                  sx={{ color: 'inherit' }}
+                  sx={{ ...compactUserActionButtonSx, color: 'inherit' }}
                 >
                   <DeleteOutlinedIcon fontSize="small" />
                 </IconButton>
@@ -549,6 +612,7 @@ interface SingleMessageRowProps {
   selected: boolean;
   onToggleSelected: (id: string) => void;
   onStartSelectionExport: (id: string) => void;
+  onOpenDiagram: (plan: ProjectPlan) => void;
   hasPair: boolean;
   onRegenerate: (assistantId: string) => void;
   onRetryOrphanedUser: (userId: string) => void;
@@ -571,6 +635,7 @@ export const SingleMessageRow = memo(function SingleMessageRow({
   selected,
   onToggleSelected,
   onStartSelectionExport,
+  onOpenDiagram,
   hasPair,
   onRegenerate,
   onRetryOrphanedUser,
@@ -600,6 +665,7 @@ export const SingleMessageRow = memo(function SingleMessageRow({
         selected={selected}
         onToggleSelected={onToggleSelected}
         onStartSelectionExport={onStartSelectionExport}
+        onOpenDiagram={onOpenDiagram}
         hasPair={hasPair}
         onRegenerate={onRegenerate}
         onRetryOrphanedUser={onRetryOrphanedUser}
@@ -627,6 +693,7 @@ interface ComparePairRowProps {
   rightSelected: boolean;
   onToggleSelected: (id: string) => void;
   onStartSelectionExport: (id: string) => void;
+  onOpenDiagram: (plan: ProjectPlan) => void;
   diffModeEnabled: boolean;
   onToggleDiffMode: (pairId: string) => void;
   leftHasPair: boolean;
@@ -656,6 +723,7 @@ export const ComparePairRow = memo(function ComparePairRow({
   rightSelected,
   onToggleSelected,
   onStartSelectionExport,
+  onOpenDiagram,
   diffModeEnabled,
   onToggleDiffMode,
   leftHasPair,
@@ -690,14 +758,8 @@ export const ComparePairRow = memo(function ComparePairRow({
     };
   }, [diffModeEnabled, pairReady, left, right]);
 
-  const handleDiffToggle = (
-    _event: ChangeEvent<HTMLInputElement>,
-    checked: boolean,
-  ): void => {
+  const handleDiffToggle = (): void => {
     if (!pairId) {
-      return;
-    }
-    if (checked === diffModeEnabled) {
       return;
     }
     onToggleDiffMode(pairId);
@@ -720,17 +782,20 @@ export const ComparePairRow = memo(function ComparePairRow({
           flexWrap: 'wrap',
         }}
       >
-        <FormControlLabel
-          control={
-            <Switch
+        <Tooltip title="Diff mode" arrow>
+          <span>
+            <IconButton
               size="small"
-              checked={diffModeEnabled}
-              onChange={handleDiffToggle}
-              disabled={!pairReady}
-            />
-          }
-          label="Diff mode"
-        />
+              color={diffModeEnabled ? 'primary' : 'default'}
+              onClick={handleDiffToggle}
+              disabled={!pairReady || !pairId}
+              aria-label="Toggle diff mode"
+              aria-pressed={diffModeEnabled}
+            >
+              <DifferenceOutlinedIcon />
+            </IconButton>
+          </span>
+        </Tooltip>
       </Box>
 
       {diffModeEnabled && pairReady ? (
@@ -752,6 +817,7 @@ export const ComparePairRow = memo(function ComparePairRow({
             selected={leftSelected}
             onToggleSelected={onToggleSelected}
             onStartSelectionExport={onStartSelectionExport}
+            onOpenDiagram={onOpenDiagram}
             diffHighlights={highlights?.left}
             hasPair={leftHasPair}
             onRegenerate={onRegenerate}
@@ -777,6 +843,7 @@ export const ComparePairRow = memo(function ComparePairRow({
             selected={rightSelected}
             onToggleSelected={onToggleSelected}
             onStartSelectionExport={onStartSelectionExport}
+            onOpenDiagram={onOpenDiagram}
             diffHighlights={highlights?.right}
             hasPair={rightHasPair}
             onRegenerate={onRegenerate}

@@ -45,6 +45,7 @@ import SessionDashboard from '../chat/SessionDashboard';
 import type { SessionStats } from '../chat/SessionDashboard';
 import ImportMenu from '../chat/ImportMenu';
 import type { ImportResult } from '../../utils/importFormats';
+import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../../styles/glass';
 
 // TODO: update the URL if the public repository moves.
 const GITHUB_URL = 'https://github.com/jun-bolony/Architector_AI';
@@ -86,29 +87,37 @@ function GlobalNavBar({
       component="header"
       sx={{
         px: 2,
-        height: 38,
-        minHeight: 38,
-        maxHeight: 38,
+        height: 'var(--global-nav-bar-height, 38px)',
+        minHeight: 'var(--global-nav-bar-height, 38px)',
+        maxHeight: 'var(--global-nav-bar-height, 38px)',
         width: '100%',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 2,
-        borderBottom: '1px solid rgba(190, 211, 232, 0.22)',
+        borderBottom: '1px solid rgba(210, 231, 248, 0.3)',
         background:
-          'linear-gradient(105deg, #546982 0%, #05264F 50%, #00141E 100%)',
+          `linear-gradient(105deg, rgba(86, 108, 136, ${GLASS_SURFACE_OPACITY}) 0%, rgba(5, 38, 79, ${GLASS_SURFACE_OPACITY}) 50%, rgba(0, 20, 30, ${GLASS_SURFACE_OPACITY}) 100%)`,
+        ...glassBackdropSx,
+        boxShadow: [
+          '0 8px 26px rgba(0, 10, 24, 0.16)',
+          'inset 0 1px 0 rgba(255, 255, 255, 0.12)',
+        ].join(', '),
+        position: 'relative',
+        zIndex: (theme) => theme.zIndex.appBar,
         flexShrink: 0,
         boxSizing: 'border-box',
         color: '#f5f8fc',
       }}
     >
-      {/* Brand container fixed width to balance the right side. */}
+      {/* Brand container shares flexible space with the right actions. */}
       <Box
         sx={{
           display: 'flex',
           alignItems: 'center',
           minWidth: 180,
-          gap: 0.5,
+          flex: '1 1 0',
+          gap: 0,
         }}
       >
         {/* The brand asset is served from the frontend public directory. */}
@@ -120,9 +129,9 @@ function GlobalNavBar({
           sx={{
             display: 'block',
             width: 40,
-            height: 33,
+            height: 38,
             objectFit: 'contain',
-            flex: '0 0 40px',
+            flex: '0 0 30px',
           }}
         />
         <Typography
@@ -132,7 +141,7 @@ function GlobalNavBar({
             color: '#f7f9fc',
             fontFamily: '"Roboto Condensed", "Arial Narrow", sans-serif',
             fontSize: 17,
-            fontWeight: 900,
+            fontWeight: 1200,
             letterSpacing: -0.35,
             lineHeight: 1,
             whiteSpace: 'nowrap',
@@ -148,7 +157,7 @@ function GlobalNavBar({
       <Stack
         direction="row"
         sx={{
-          flex: 1,
+          flex: '0 1 auto',
           minWidth: 0,
           alignItems: 'center',
           justifyContent: 'center',
@@ -166,11 +175,12 @@ function GlobalNavBar({
               maxWidth: '100%',
               boxSizing: 'border-box',
               overflow: 'hidden',
-              border: '1px solid rgba(151, 190, 226, 0.34)',
+              border: '1px solid rgba(180, 211, 238, 0.3)',
               borderRadius: '5px',
               background:
-                'linear-gradient(108deg, rgba(5, 34, 65, 0.88) 0%, rgba(3, 27, 54, 0.92) 100%)',
-              boxShadow: 'none',
+                `linear-gradient(108deg, rgba(5, 34, 65, ${GLASS_SURFACE_OPACITY}) 0%, rgba(3, 27, 54, ${GLASS_SURFACE_OPACITY}) 100%)`,
+              ...glassBackdropSx,
+              boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
               color: '#f5f8fc',
               whiteSpace: 'nowrap',
               '& .MuiTypography-root': {
@@ -193,6 +203,7 @@ function GlobalNavBar({
           alignItems: 'center',
           justifyContent: 'flex-end',
           minWidth: 180,
+          flex: '1 1 0',
           gap: 2,
           '& .MuiIconButton-root': {
             color: 'rgba(247, 250, 255, 0.92)',

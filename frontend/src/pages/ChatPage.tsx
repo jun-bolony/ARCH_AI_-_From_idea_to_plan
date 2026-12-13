@@ -377,7 +377,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { Dispatch, SetStateAction, RefObject } from 'react';
+import type { Dispatch, ReactNode, SetStateAction, RefObject } from 'react';
 import {
   Alert,
   Box,
@@ -387,12 +387,18 @@ import {
   DialogContent,
   DialogContentText,
   DialogTitle,
+  Divider,
   FormControl,
   IconButton,
   InputLabel,
+  ListItemIcon,
+  ListItemText,
+  ListSubheader,
   MenuItem,
   Paper,
+  Popover,
   Select,
+  Slider,
   Tooltip,
   Typography,
 } from '@mui/material';
@@ -403,6 +409,11 @@ import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
+import PauseCircleOutlineOutlinedIcon from '@mui/icons-material/PauseCircleOutlineOutlined';
+import PlayCircleOutlineOutlinedIcon from '@mui/icons-material/PlayCircleOutlineOutlined';
+import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import ChatInput from '../components/chat/ChatInput';
 import ChatNavRail from '../components/chat/ChatNavRail';
 import ExportMenu from '../components/chat/ExportMenu';
@@ -412,6 +423,7 @@ import {
   SingleMessageRow,
 } from '../components/chat/MessageRows';
 import MermaidViewerDialog from '../components/chat/MermaidViewerDialog';
+import ModelProviderIcon from '../components/chat/ModelProviderIcon';
 import ModelQuotaBadge from '../components/chat/ModelQuotaBadge';
 import type { ModelQuotaEntry } from '../components/chat/ModelQuotaBadge';
 import type { RangeMark } from '../components/chat/RangeFilterControl';
@@ -431,6 +443,7 @@ import type {
   ChatApiMessage,
   MessageFeedback,
   MessageMetrics,
+  ProjectPlan,
   ProjectResponse,
   TokenUsage,
   UIMessage,
@@ -438,10 +451,11 @@ import type {
 import { anchorDomId, buildNavAnchors } from '../utils/chatNavigation';
 import { copyToClipboard } from '../utils/clipboard';
 import { planToMermaid } from '../utils/exportFormats';
-import { getAllModels } from '../utils/modelRegistry';
+import { getAllModels, getModelProvider } from '../utils/modelRegistry';
 import { parseProjectResponse } from '../utils/parseProjectPlan';
 import { clearHistory } from '../utils/sessionStorage';
 import type { PromptSettings } from '../utils/promptStorage';
+import type { BackgroundAnimationSettings } from '../utils/backgroundAnimation';
 import { formatPreferenceBlock } from '../utils/preferences';
 import type { PreferenceProfile } from '../utils/preferences';
 import {
@@ -463,8 +477,13 @@ import {
   normalizeAssistantContentForHistory,
 } from './chatPageHelpers';
 import type { RenderedMessage, RenderRow } from './chatPageHelpers';
+import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../styles/glass';
 
 const COLLAPSE_SCROLL_DELAY_MS = 1000;
+// Keep the final message and its actions clear of the fixed chat input.
+const FEED_INPUT_GAP_PX = 24;
+// Keep the input overlay from intercepting pointer events on the scrollbar.
+const FEED_SCROLLBAR_WIDTH_PX = 12;
 
 // Nav rail windowing (v0.17.6). When the full anchor list exceeds
 // RAIL_WINDOW_SIZE, only a sliding window of RAIL_WINDOW_SIZE anchors
@@ -489,6 +508,11 @@ interface ChatPageProps {
   promptSettings: PromptSettings;
   onApplyPrompt: (prompt: string, templateId: string) => void;
   preferenceProfile: PreferenceProfile;
+  backgroundAnimationSettings: BackgroundAnimationSettings;
+  onBackgroundAnimationSettingsChange: (
+    updates: Partial<BackgroundAnimationSettings>,
+  ) => void;
+  onResetBackgroundAnimationSettings: () => void;
 
   // Lifted UI state
   errorMessage: string;
@@ -526,6 +550,9 @@ function ChatPage({
   promptSettings,
   onApplyPrompt,
   preferenceProfile,
+  backgroundAnimationSettings,
+  onBackgroundAnimationSettingsChange,
+  onResetBackgroundAnimationSettings,
   errorMessage,
   setErrorMessage,
   successMessage,
@@ -551,11 +578,16 @@ function ChatPage({
   onConfirmImport,
   onCancelImport,
 }: ChatPageProps) {
+  const [selectedMermaidCode, setSelectedMermaidCode] = useState<string | null>(
+    null,
+  );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [horizontalExpandedIds, setHorizontalExpandedIds] = useState<Set<string>>(
     new Set(),
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [backgroundAnimationSettingsAnchorEl, setBackgroundAnimationSettingsAnchorEl] =
+    useState<HTMLElement | null>(null);
   const [isClearDialogOpen, setIsClearDialogOpen] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const [compareModelA, setCompareModelA] = useState<string>(
@@ -572,6 +604,8 @@ function ChatPage({
 
   const [feedHasOverflow, setFeedHasOverflow] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const inputAreaRef = useRef<HTMLDivElement>(null);
+  const feedContentRef = useRef<HTMLDivElement>(null);
 
   // --- Search session state ---------------------------------------------
   const [totalMatches, setTotalMatches] = useState(0);
@@ -601,6 +635,40 @@ function ChatPage({
   const pendingCollapseScrollCancelRef = useRef<(() => void) | null>(null);
 
   const isScrolledUp = useScrolledUp(scrollContainerRef);
+
+  // The feed intentionally extends behind the input row. Measure that row
+  // so the scroll range includes enough trailing space to keep the final
+  // message above the input at maximum scroll.
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    const inputArea = inputAreaRef.current;
+
+    if (!container || !inputArea) {
+      return;
+    }
+
+    const updateBottomClearance = (): void => {
+      const overlayHeight = inputArea.getBoundingClientRect().height;
+
+      container.style.setProperty(
+        '--feed-bottom-clearance',
+        `${overlayHeight}px`,
+      );
+      setFeedHasOverflow(
+        container.scrollHeight > container.clientHeight + 4,
+      );
+    };
+
+    updateBottomClearance();
+
+    const observer = new ResizeObserver(updateBottomClearance);
+    observer.observe(inputArea);
+
+    return () => {
+      observer.disconnect();
+      container.style.removeProperty('--feed-bottom-clearance');
+    };
+  }, []);
 
   // Reset local UI state on new import
   useEffect(() => {
@@ -731,8 +799,17 @@ function ChatPage({
   }, [setIsPromptDialogOpen]);
 
   const handleCloseMermaidDialog = useCallback((): void => {
+    setSelectedMermaidCode(null);
     setIsMermaidDialogOpen(false);
   }, [setIsMermaidDialogOpen]);
+
+  const handleOpenMermaidDialogForPlan = useCallback(
+    (plan: ProjectPlan): void => {
+      setSelectedMermaidCode(planToMermaid(plan));
+      setIsMermaidDialogOpen(true);
+    },
+    [setIsMermaidDialogOpen],
+  );
 
   const systemPrompt = promptSettings.prompt;
 
@@ -1264,8 +1341,15 @@ function ChatPage({
 
       const summaryRect = summaryEl.getBoundingClientRect();
       const containerRect = container.getBoundingClientRect();
+      const scrollPaddingTop =
+        Number.parseFloat(
+          window
+            .getComputedStyle(container)
+            .getPropertyValue('scroll-padding-top'),
+        ) || 0;
+      const visibleTop = containerRect.top + scrollPaddingTop;
       const summaryVisible =
-        summaryRect.bottom > containerRect.top &&
+        summaryRect.bottom > visibleTop &&
         summaryRect.top < containerRect.bottom;
       if (summaryVisible) {
         return;
@@ -1551,6 +1635,7 @@ function ChatPage({
 
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
+    const feedContent = feedContentRef.current;
     if (!container) {
       return;
     }
@@ -1562,6 +1647,9 @@ function ChatPage({
     checkOverflow();
     const observer = new ResizeObserver(checkOverflow);
     observer.observe(container);
+    if (feedContent) {
+      observer.observe(feedContent);
+    }
     return () => {
       observer.disconnect();
     };
@@ -2085,26 +2173,93 @@ function ChatPage({
 
   const modelOptions = getAllModels();
 
+  // v0.18.18: display provider marks and visually separate dynamic models.
   const renderModelValue = (value: string) => {
     const label = getModelLabel(value);
     return (
       <Tooltip title={label} placement="top" enterDelay={500}>
-        <Typography
-          variant="body2"
+        <Box
           component="span"
           sx={{
-            display: 'block',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1,
+            minWidth: 0,
             overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
             width: '100%',
-            textAlign: 'left',
           }}
         >
-          {label}
-        </Typography>
+          <ModelProviderIcon provider={getModelProvider(value)} />
+          <Typography
+            variant="body2"
+            component="span"
+            sx={{
+              display: 'block',
+              minWidth: 0,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              textAlign: 'left',
+            }}
+          >
+            {label}
+          </Typography>
+        </Box>
       </Tooltip>
     );
+  };
+
+  const renderModelOptions = (): ReactNode[] => {
+    const items: ReactNode[] = [];
+
+    modelOptions.forEach((option, index) => {
+      const provider = getModelProvider(option.value);
+      const isFirstDynamicModel =
+        provider === 'openrouter' &&
+        (index === 0 ||
+          getModelProvider(modelOptions[index - 1].value) !== 'openrouter');
+
+      if (isFirstDynamicModel) {
+        items.push(
+          <ListSubheader
+            key={`dynamic-models-divider-${option.value}`}
+            disableSticky
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+              px: 2,
+              py: 1,
+              color: 'rgba(190, 216, 239, 0.7)',
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              letterSpacing: '0.08em',
+              lineHeight: 1.2,
+              textTransform: 'uppercase',
+            }}
+          >
+            <Divider
+              sx={{ flex: 1, borderColor: 'rgba(190, 216, 239, 0.2)' }}
+            />
+            Dynamic models
+            <Divider
+              sx={{ flex: 1, borderColor: 'rgba(190, 216, 239, 0.2)' }}
+            />
+          </ListSubheader>,
+        );
+      }
+
+      items.push(
+        <MenuItem key={option.value} value={option.value}>
+          <ListItemIcon sx={{ minWidth: 32, color: 'inherit' }}>
+            <ModelProviderIcon provider={provider} />
+          </ListItemIcon>
+          <ListItemText primary={option.label} />
+        </MenuItem>,
+      );
+    });
+
+    return items;
   };
 
   // Shared menu positioning for the three model Selects. The menu's
@@ -2126,12 +2281,13 @@ function ChatPage({
     '& .MuiOutlinedInput-root': {
       color: '#f5f8fc',
       background:
-        'linear-gradient(112deg, rgba(34, 61, 91, 0.88) 0%, rgba(9, 35, 65, 0.94) 100%)',
-      borderRadius: '8px',
-      boxShadow: 'none',
+        `linear-gradient(112deg, rgba(34, 61, 91, ${GLASS_SURFACE_OPACITY}) 0%, rgba(9, 35, 65, ${GLASS_SURFACE_OPACITY}) 100%)`,
+      ...glassBackdropSx,
+      borderRadius: '16px',
+      boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.2)',
       overflow: 'hidden',
       '& .MuiOutlinedInput-notchedOutline': {
-        borderColor: 'rgba(151, 190, 226, 0.42)',
+        borderColor: 'rgba(151, 190, 226, 0.25)',
       },
       '&:hover .MuiOutlinedInput-notchedOutline': {
         borderColor: 'rgba(191, 220, 244, 0.72)',
@@ -2154,11 +2310,12 @@ function ChatPage({
     minWidth: 0,
     boxSizing: 'border-box',
     overflow: 'hidden',
-    border: '1px solid rgba(115, 190, 190, 0.44)',
+    border: '1px solid rgba(255, 255, 255, 0.2)',
     borderRadius: '80px',
     background:
-      'linear-gradient(110deg, rgba(5, 48, 65, 0.82) 0%, rgba(5, 39, 61, 0.9) 100%)',
-    boxShadow: 'none',
+      `linear-gradient(110deg, rgba(5, 48, 65, ${GLASS_SURFACE_OPACITY}) 0%, rgba(5, 39, 61, ${GLASS_SURFACE_OPACITY}) 100%)`,
+    ...glassBackdropSx,
+    boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
   };
 
   const modelSelectMenuProps = {
@@ -2169,11 +2326,15 @@ function ChatPage({
         sx: {
           mt: 0.5,
           color: '#f5f8fc',
-          border: '1px solid rgba(151, 190, 226, 0.38)',
-          borderRadius: '8px',
+          border: '1px solid rgba(151, 190, 226, 0.2)',
+          borderRadius: '16px',
           background:
-            'linear-gradient(112deg, rgba(25, 49, 76, 0.98) 0%, rgba(5, 29, 55, 0.99) 100%)',
-          boxShadow: '0 8px 24px rgba(0, 10, 26, 0.42)',
+            `linear-gradient(112deg, rgba(25, 49, 76, ${GLASS_SURFACE_OPACITY}) 0%, rgba(5, 29, 55, ${GLASS_SURFACE_OPACITY}) 100%)`,
+          ...glassBackdropSx,
+          boxShadow: [
+            '0 8px 24px rgba(0, 10, 26, 0.2)',
+            'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+          ].join(', '),
           '& .MuiMenuItem-root': {
             color: '#edf5fc',
           },
@@ -2417,6 +2578,192 @@ function ChatPage({
                   </Button>
                 </Box>
               ) : null}
+              <Box
+                sx={{
+                  width: 36,
+                  height: 34,
+                  overflow: 'hidden',
+                  borderRadius: '4px',
+                  flexShrink: 0,
+                  transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+                  '&:hover, &:has(.sidebar-action-button:focus-visible), &:has(.sidebar-action-button[aria-expanded="true"])': {
+                    width: 204,
+                  },
+                  '& .sidebar-action-label': {
+                    display: 'inline-block',
+                    maxWidth: 0,
+                    opacity: 0,
+                    overflow: 'hidden',
+                    whiteSpace: 'nowrap',
+                    marginLeft: 0,
+                    transition: 'max-width 220ms ease, opacity 160ms ease, margin-left 180ms ease',
+                  },
+                  '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label, &:has(.sidebar-action-button[aria-expanded="true"]) .sidebar-action-label': {
+                    maxWidth: 160,
+                    opacity: 1,
+                    marginLeft: '8px',
+                  },
+                }}
+              >
+                <Button
+                  className="sidebar-action-button"
+                  size="small"
+                  variant="outlined"
+                  startIcon={
+                    backgroundAnimationSettings.enabled ? (
+                      <VisibilityIcon />
+                    ) : (
+                      <VisibilityOffIcon />
+                    )
+                  }
+                  onClick={(event) => {
+                    const anchor = event.currentTarget;
+                    setBackgroundAnimationSettingsAnchorEl((currentAnchor) =>
+                      currentAnchor ? null : anchor,
+                    );
+                  }}
+                  aria-label="Open background animation settings"
+                  aria-haspopup="dialog"
+                  aria-expanded={Boolean(backgroundAnimationSettingsAnchorEl)}
+                  sx={{
+                    width: '100%',
+                    minWidth: 36,
+                    height: 34,
+                    px: 1,
+                    justifyContent: 'flex-start',
+                    whiteSpace: 'nowrap',
+                    borderColor: 'rgba(154, 190, 224, 0.72)',
+                    color: '#a9c8e8',
+                    backgroundColor: 'rgba(12, 34, 58, 0.2)',
+                    borderRadius: '4px',
+                    '&:hover': {
+                      borderColor: '#c0ddf8',
+                      backgroundColor: 'rgba(127, 180, 226, 0.12)',
+                    },
+                    '& .MuiButton-startIcon': {
+                      ml: 0,
+                      mr: 0,
+                      flexShrink: 0,
+                    },
+                  }}
+                >
+                  <Box component="span" className="sidebar-action-label">
+                    {backgroundAnimationSettings.enabled
+                      ? 'Disable animation'
+                      : 'Enable animation'}
+                  </Box>
+                </Button>
+                <Popover
+                  open={Boolean(backgroundAnimationSettingsAnchorEl)}
+                  anchorEl={backgroundAnimationSettingsAnchorEl}
+                  onClose={() => setBackgroundAnimationSettingsAnchorEl(null)}
+                  anchorOrigin={{ vertical: 'center', horizontal: 'right' }}
+                  transformOrigin={{ vertical: 'center', horizontal: 'left' }}
+                >
+                  <Box
+                    role="dialog"
+                    aria-label="Background animation settings"
+                    sx={{
+                      width: 288,
+                      maxWidth: 'calc(100vw - 32px)',
+                      p: 2,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 1.5,
+                    }}
+                  >
+                    <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                      Background animation
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={
+                        backgroundAnimationSettings.enabled ? (
+                          <VisibilityOffIcon />
+                        ) : (
+                          <VisibilityIcon />
+                        )
+                      }
+                      onClick={() =>
+                        onBackgroundAnimationSettingsChange({
+                          enabled: !backgroundAnimationSettings.enabled,
+                        })
+                      }
+                      fullWidth
+                      sx={{ justifyContent: 'flex-start' }}
+                    >
+                      {backgroundAnimationSettings.enabled
+                        ? 'Disable animation'
+                        : 'Enable animation'}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={
+                        backgroundAnimationSettings.paused ? (
+                          <PlayCircleOutlineOutlinedIcon />
+                        ) : (
+                          <PauseCircleOutlineOutlinedIcon />
+                        )
+                      }
+                      onClick={() =>
+                        onBackgroundAnimationSettingsChange({
+                          paused: !backgroundAnimationSettings.paused,
+                        })
+                      }
+                      disabled={!backgroundAnimationSettings.enabled}
+                      fullWidth
+                      sx={{ justifyContent: 'flex-start' }}
+                    >
+                      {backgroundAnimationSettings.paused
+                        ? 'Resume animation'
+                        : 'Pause animation'}
+                    </Button>
+                    <Box sx={{ px: 0.5, pt: 0.5 }}>
+                      <Box
+                        sx={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          mb: 0.5,
+                        }}
+                      >
+                        <Typography variant="body2">Opacity</Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          {backgroundAnimationSettings.opacity}%
+                        </Typography>
+                      </Box>
+                      <Slider
+                        size="small"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={backgroundAnimationSettings.opacity}
+                        onChange={(_, value) =>
+                          onBackgroundAnimationSettingsChange({
+                            opacity: Array.isArray(value) ? (value[0] ?? backgroundAnimationSettings.opacity) : value,
+                          })
+                        }
+                        valueLabelDisplay="auto"
+                        valueLabelFormat={(value) => `${value}%`}
+                        aria-label="Background animation opacity"
+                      />
+                    </Box>
+                    <Button
+                      size="small"
+                      color="inherit"
+                      variant="text"
+                      startIcon={<RestartAltIcon />}
+                      onClick={onResetBackgroundAnimationSettings}
+                      fullWidth
+                      sx={{ justifyContent: 'flex-start' }}
+                    >
+                      Reset settings
+                    </Button>
+                  </Box>
+                </Popover>
+              </Box>
             </Box>
           </Box>
 
@@ -2473,11 +2820,7 @@ function ChatPage({
                       MenuProps={modelSelectMenuProps}
                       renderValue={renderModelValue}
                     >
-                      {modelOptions.map((option) => (
-                        <MenuItem key={option.value} value={option.value}>
-                          {option.label}
-                        </MenuItem>
-                      ))}
+                      {renderModelOptions()}
                     </Select>
                   </FormControl>
                   <FormControl
@@ -2495,11 +2838,7 @@ function ChatPage({
                       MenuProps={modelSelectMenuProps}
                       renderValue={renderModelValue}
                     >
-                      {modelOptions.map((option) => (
-                        <MenuItem key={option.value} value={option.value}>
-                          {option.label}
-                        </MenuItem>
-                      ))}
+                      {renderModelOptions()}
                     </Select>
                   </FormControl>
                 </>
@@ -2531,11 +2870,7 @@ function ChatPage({
                       MenuProps={modelSelectMenuProps}
                       renderValue={renderModelValue}
                     >
-                      {modelOptions.map((option) => (
-                        <MenuItem key={option.value} value={option.value}>
-                          {option.label}
-                        </MenuItem>
-                      ))}
+                      {renderModelOptions()}
                     </Select>
                   </FormControl>
                 </>
@@ -2563,20 +2898,53 @@ function ChatPage({
             minWidth: 0,
             height: '100%',
             minHeight: 0,
-            display: 'flex',
-            flexDirection: 'column',
+            position: 'relative',
+            display: 'grid',
+            gridTemplateColumns: 'minmax(0, 1fr)',
+            gridTemplateRows: 'minmax(0, 1fr) auto auto',
           }}
         >
-          {/* Feed Area */}
+          {/*
+            The feed extends behind the global navigation bar and input row.
+            Both overlays remain interactive only within their own controls.
+          */}
           <Box
             ref={scrollContainerRef}
             sx={{
-              flex: 1,
+              position: 'absolute',
+              gridRow: '1 / 3',
+              gridColumn: '1 / -1',
+              top: 'calc(0px - var(--global-nav-bar-height, 38px))',
+              right: 0,
+              bottom: 0,
+              left: 0,
               minHeight: 0,
               overflowY: 'auto',
               overflowX: 'hidden',
               width: '100%',
               display: 'flex',
+              scrollPaddingTop: 'var(--global-nav-bar-height, 38px)',
+              scrollPaddingBottom: `calc(var(--feed-bottom-clearance, 0px) + ${FEED_INPUT_GAP_PX}px)`,
+              zIndex: 0,
+              '&::-webkit-scrollbar': {
+                width: FEED_SCROLLBAR_WIDTH_PX,
+              },
+              '&::-webkit-scrollbar-track': {
+                background: 'transparent',
+              },
+              '&::-webkit-scrollbar-thumb': {
+                minHeight: 40,
+                border: '3px solid transparent',
+                borderRadius: 6,
+                backgroundColor: 'rgba(255, 255, 255, 0.32)',
+                backgroundClip: 'content-box',
+              },
+              '&::-webkit-scrollbar-thumb:hover': {
+                backgroundColor: 'rgba(255, 255, 255, 0.56)',
+              },
+              '&::-webkit-scrollbar-thumb:active': {
+                backgroundColor: 'rgba(255, 255, 255, 0.72)',
+              },
             }}
           >
             <Box
@@ -2592,11 +2960,16 @@ function ChatPage({
               }}
             >
               <Box
+                ref={feedContentRef}
                 sx={{
                   width: '100%',
                   minWidth: 0,
+                  minHeight: '100%',
+                  height: 'max-content',
+                  alignSelf: 'flex-start',
                   px: 3,
-                  py: 1,
+                  pt: 'calc(var(--global-nav-bar-height, 38px) + 8px)',
+                  pb: 'calc(var(--feed-bottom-clearance, 0px) + 8px)',
                   display: 'flex',
                   flexDirection: 'column',
                   boxSizing: 'border-box',
@@ -2606,12 +2979,19 @@ function ChatPage({
                   elevation={0}
                   sx={{
                     width: '100%',
-                    flex: 1,
+                    // Avoid creating a false scroll range for short sessions.
+                    flex:
+                      messages.length === 0 || visibleRows.length === 0
+                        ? 1
+                        : '0 0 auto',
                     p: 2,
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 2,
                     bgcolor: 'transparent',
+                    backgroundImage: 'none',
+                    backdropFilter: 'none',
+                    WebkitBackdropFilter: 'none',
                     border: 'none',
                     borderRadius: 0,
                     boxShadow: 'none',
@@ -2668,6 +3048,7 @@ function ChatPage({
                             selected={selectedMessageIds.has(messageId)}
                             onToggleSelected={handleToggleSelected}
                             onStartSelectionExport={handleStartSelectionExport}
+                            onOpenDiagram={handleOpenMermaidDialogForPlan}
                             hasPair={computeHasPair(row.sides[0].message)}
                             onRegenerate={handleRegenerate}
                             onRetryOrphanedUser={handleRetryOrphanedUser}
@@ -2703,6 +3084,7 @@ function ChatPage({
                           rightSelected={selectedMessageIds.has(right.message.id)}
                           onToggleSelected={handleToggleSelected}
                           onStartSelectionExport={handleStartSelectionExport}
+                          onOpenDiagram={handleOpenMermaidDialogForPlan}
                           diffModeEnabled={diffModePairs.has(pairId)}
                           onToggleDiffMode={handleToggleDiffMode}
                           leftHasPair={computeHasPair(left.message)}
@@ -2744,13 +3126,26 @@ function ChatPage({
           </Box>
 
           {/* Input Area */}
-          <Box sx={{ display: 'flex', width: '100%', flexShrink: 0 }}>
+          <Box
+            ref={inputAreaRef}
+            sx={{
+              gridRow: 2,
+              gridColumn: '1 / -1',
+              display: 'flex',
+              width: '100%',
+              position: 'relative',
+              zIndex: 1,
+              pointerEvents: 'none',
+            }}
+          >
             <Box
               sx={{
                 flex: '1 0 0%',
                 display: 'flex',
                 justifyContent: 'center',
                 minWidth: 0,
+                // Keep the layout layer transparent to hit testing.
+                pointerEvents: 'none',
                 '@media (min-width: 1300px)': {
                   flex: '1 0 900px',
                   minWidth: 900,
@@ -2766,6 +3161,12 @@ function ChatPage({
                   pt: 1,
                   boxSizing: 'border-box',
                   position: 'relative',
+                  // Only actual controls may receive pointer events. This keeps
+                  // the scrollbar's hit area clear without clipping the glass surface.
+                  pointerEvents: 'none',
+                  '& .MuiButtonBase-root, & .MuiInputBase-root, & .MuiInputBase-input': {
+                    pointerEvents: 'auto',
+                  },
                 }}
               >
                 <ScrollToBottomButton
@@ -2803,11 +3204,15 @@ function ChatPage({
                       '& .MuiOutlinedInput-root': {
                         borderRadius: '26px',
                         color: '#f4f8fc',
-                        background:
-                          'linear-gradient(108deg, rgba(31, 55, 82, 0.98) 0%, rgba(15, 40, 68, 0.98) 52%, rgba(5, 31, 59, 0.99) 100%)',
-                        boxShadow: 'inset 0 1px 0 rgba(210, 230, 248, 0.06)',
+                        background: [
+                          `linear-gradient(108deg, rgba(31, 55, 82, ${GLASS_SURFACE_OPACITY}) 0%, `,
+                          `rgba(15, 40, 68, ${GLASS_SURFACE_OPACITY}) 52%, rgba(5, 31, 59, ${GLASS_SURFACE_OPACITY}) 100%)`,
+                        ].join(''),
+                        ...glassBackdropSx,
+                        boxShadow:
+                          'inset 0 1px 0 rgba(210, 230, 248, 0.12)',
                         '& .MuiOutlinedInput-notchedOutline': {
-                          borderColor: 'rgba(164, 197, 227, 0.48)',
+                          borderColor: 'rgba(164, 197, 227, 0.3)',
                           borderRadius: '26px',
                         },
                         '&:hover .MuiOutlinedInput-notchedOutline': {
@@ -2835,7 +3240,52 @@ function ChatPage({
                     />
                   </Box>
                 )}
+              </Box>
+            </Box>
+            <Box
+              sx={{
+                flex: '0 0 clamp(200px, calc(50vw - 450px), 320px)',
+                minWidth: 200,
+                maxWidth: 320,
+                display: 'none',
+                '@media (min-width: 1300px)': {
+                  display: 'block',
+                },
+              }}
+            />
+          </Box>
 
+          {/* Privacy note remains below the input and outside the feed. */}
+          <Box
+            sx={{
+              gridRow: 3,
+              gridColumn: '1 / -1',
+              display: 'flex',
+              width: '100%',
+              position: 'relative',
+              zIndex: 1,
+            }}
+          >
+            <Box
+              sx={{
+                flex: '1 0 0%',
+                display: 'flex',
+                justifyContent: 'center',
+                minWidth: 0,
+                '@media (min-width: 1300px)': {
+                  flex: '1 0 900px',
+                  minWidth: 900,
+                },
+              }}
+            >
+              <Box
+                sx={{
+                  width: '100%',
+                  minWidth: 0,
+                  px: 3,
+                  boxSizing: 'border-box',
+                }}
+              >
                 <Alert
                   severity="info"
                   icon={<LockOutlinedIcon sx={{ fontSize: '0.8rem' }} />}
@@ -2846,6 +3296,10 @@ function ChatPage({
                     mt: 0.75,
                     border: 'none',
                     background: 'transparent',
+                    backgroundImage: 'none',
+                    backdropFilter: 'none',
+                    WebkitBackdropFilter: 'none',
+                    boxShadow: 'none',
                     alignItems: 'center',
                     justifyContent: 'center',
                     width: '100%',
@@ -2963,7 +3417,7 @@ function ChatPage({
       <MermaidViewerDialog
         open={isMermaidDialogOpen}
         onClose={handleCloseMermaidDialog}
-        code={lastPlanMermaidCode}
+        code={selectedMermaidCode ?? lastPlanMermaidCode}
       />
     </>
   );

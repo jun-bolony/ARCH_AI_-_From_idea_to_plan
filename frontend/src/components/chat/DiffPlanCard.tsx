@@ -34,9 +34,10 @@
 // belong to a diff-enabled compare pair.
 //
 // Sticky header (when expanded): the header (CardActionArea) is wrapped
-// in a Box that becomes `position: sticky; top: 0` while the card is
-// expanded. The sticky constraint is bounded by the Card itself, so
-// the header never extends below the card's bottom edge. MUI `Card`
+// in a Box that becomes sticky below the global navigation bar while the
+// card is expanded. Its blur radius uses the shared card-header setting.
+// The sticky constraint is bounded by the Card itself,
+// so the header never extends below the card's bottom edge. MUI `Card`
 // applies `overflow: hidden` by default, which would turn the Card
 // into a scroll container and break sticky; we override it to
 // `overflow: 'clip'` so sticky keeps tracking the outer feed.
@@ -65,6 +66,7 @@ import type {
   HighlightedSection,
   PlanHighlights,
 } from '../../utils/diffHighlights';
+import { glassBackdropSx } from '../../styles/glass';
 
 interface DiffPlanCardProps {
   plan: ProjectPlan;
@@ -339,9 +341,13 @@ export default function DiffPlanCard({
       <Box
         sx={{
           position: expanded ? 'sticky' : 'static',
-          top: 0,
+          top: 'var(--global-nav-bar-height, 38px)',
           zIndex: 1,
           bgcolor: 'background.paper',
+          backgroundImage:
+            'linear-gradient(105deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02))',
+          ...glassBackdropSx,
+          boxShadow: 'inset 0 -1px 0 rgba(190, 216, 239, 0.22)',
         }}
       >
         <CardActionArea onClick={onToggle}>

@@ -9,7 +9,7 @@
 //
 // Layout contract for the app shell:
 //   #root is a 100%-height flex column.
-//     - GlobalNavBar: fixed height (auto).
+//     - GlobalNavBar: fixed 38px height, exposed as a shared CSS variable.
 //     - Main content box: flex: 1, minHeight: 0, width: 100%.
 //   ChatPage's Container uses height: '100%' instead of 'height: 100vh'.
 //
@@ -54,6 +54,11 @@
 // v0.18.1 (ARCH visual refresh):
 //   - Adds the blue gradient canvas and a coordinated dark-blue palette.
 //   - Keeps all state ownership, persistence, routing and API contracts.
+//
+// Ambient glass background:
+//   - Adds a layered, decorative CSS/SVG background behind the app content.
+//   - Persists enabled, paused and opacity settings in localStorage.
+//   - Keeps the background independent from chat state and API behavior.
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import {
@@ -63,6 +68,7 @@ import {
   ThemeProvider,
   createTheme,
 } from '@mui/material';
+import AnimatedBackground from './components/common/AnimatedBackground';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import GlobalNavBar from './components/common/GlobalNavBar';
 import WakeUpScreen from './components/common/WakeUpScreen';
@@ -71,6 +77,12 @@ import { useBackendHealth } from './hooks/useBackendHealth';
 import { globalScrollbarStyles } from './styles/scrollbar';
 import { loadHistory, saveHistory } from './utils/sessionStorage';
 import { loadPromptSettings, savePromptSettings } from './utils/promptStorage';
+import {
+  DEFAULT_BACKGROUND_ANIMATION_SETTINGS,
+  loadBackgroundAnimationSettings,
+  saveBackgroundAnimationSettings,
+} from './utils/backgroundAnimation';
+import type { BackgroundAnimationSettings } from './utils/backgroundAnimation';
 import { computePreferenceProfile } from './utils/preferences';
 import { DEFAULT_FILTERS, countActiveFilters } from './utils/chatFilters';
 import type { ChatFilters } from './utils/chatFilters';
@@ -80,9 +92,10 @@ import { planToMermaid } from './utils/exportFormats';
 import { AVAILABLE_MODELS } from './types/chat';
 import type { UIMessage } from './types/chat';
 import type { PromptSettings } from './utils/promptStorage';
+import { GLASS_SURFACE_OPACITY, glassBackdropSx } from './styles/glass';
 
 const PAGE_GRADIENT =
-  'linear-gradient(112deg, #566C88 0%, #05264F 55%, #000C19 100%)';
+  'linear-gradient(112deg, #4B6789 0%, #073468 55%, #000C19 100%)';
 
 const theme = createTheme({
   palette: {
@@ -95,7 +108,7 @@ const theme = createTheme({
     },
     background: {
       default: '#05264f',
-      paper: '#27456b',
+      paper: `rgba(39, 69, 107, ${GLASS_SURFACE_OPACITY})`,
     },
     text: {
       primary: '#f5f8fc',
@@ -114,7 +127,76 @@ const theme = createTheme({
     MuiPaper: {
       styleOverrides: {
         root: {
-          backgroundImage: 'none',
+          backgroundColor: `rgba(26, 54, 83, ${GLASS_SURFACE_OPACITY})`,
+          backgroundImage: [
+            'linear-gradient(135deg, rgba(255, 255, 255, 0.09) 0%, ',
+            'rgba(255, 255, 255, 0.025) 46%, rgba(8, 31, 55, 0.12) 100%)',
+          ].join(''),
+          backgroundClip: 'padding-box',
+          ...glassBackdropSx,
+          boxShadow: [
+            '0 10px 30px rgba(0, 10, 25, 0.2)',
+            'inset 0 0 0 1px rgba(190, 216, 239, 0.24)',
+            'inset 0 1px 0 rgba(255, 255, 255, 0.11)',
+          ].join(', '),
+        },
+      },
+    },
+    MuiOutlinedInput: {
+      styleOverrides: {
+        root: {
+          backgroundColor: `rgba(24, 52, 80, ${GLASS_SURFACE_OPACITY})`,
+          ...glassBackdropSx,
+          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+        },
+      },
+    },
+    MuiTooltip: {
+      styleOverrides: {
+        tooltip: {
+          backgroundColor: `rgba(14, 39, 64, ${GLASS_SURFACE_OPACITY})`,
+          ...glassBackdropSx,
+          boxShadow:
+            '0 8px 24px rgba(0, 10, 25, 0.28), inset 0 0 0 1px rgba(190, 216, 239, 0.2)',
+        },
+      },
+    },
+    MuiButton: {
+      styleOverrides: {
+        root: {
+          ...glassBackdropSx,
+        },
+        contained: {
+          backgroundImage:
+            'linear-gradient(135deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.025))',
+          boxShadow: [
+            'inset 0 0 0 1px rgba(205, 228, 246, 0.2)',
+            'inset 0 1px 0 rgba(255, 255, 255, 0.1)',
+          ].join(', '),
+        },
+        outlined: {
+          backgroundImage:
+            'linear-gradient(135deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015))',
+        },
+      },
+    },
+    MuiChip: {
+      styleOverrides: {
+        root: {
+          ...glassBackdropSx,
+          backgroundImage:
+            'linear-gradient(135deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015))',
+          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)',
+        },
+      },
+    },
+    MuiAlert: {
+      styleOverrides: {
+        root: {
+          ...glassBackdropSx,
+          backgroundImage:
+            'linear-gradient(135deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015))',
+          boxShadow: 'inset 0 0 0 1px rgba(190, 216, 239, 0.18)',
         },
       },
     },
@@ -132,8 +214,7 @@ const globalStyles = (
           padding: 0,
         },
         body: {
-          overflow: 'hidden',
-          background: PAGE_GRADIENT,
+            background: PAGE_GRADIENT,
           backgroundAttachment: 'fixed',
           color: '#f5f8fc',
         },
@@ -164,6 +245,10 @@ function AppShell() {
   const [promptSettings, setPromptSettings] = useState<PromptSettings>(() =>
     loadPromptSettings(),
   );
+  const [backgroundAnimationSettings, setBackgroundAnimationSettings] =
+    useState<BackgroundAnimationSettings>(() =>
+      loadBackgroundAnimationSettings(),
+    );
 
   // Lifted UI state (v0.16.9)
   const [errorMessage, setErrorMessage] = useState('');
@@ -187,6 +272,26 @@ function AppShell() {
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const { isBackendReady, elapsedSeconds } = useBackendHealth();
+
+  const handleBackgroundAnimationSettingsChange = useCallback(
+    (updates: Partial<BackgroundAnimationSettings>): void => {
+      setBackgroundAnimationSettings((currentSettings) => ({
+        ...currentSettings,
+        ...updates,
+      }));
+    },
+    [],
+  );
+
+  const handleResetBackgroundAnimationSettings = useCallback((): void => {
+    setBackgroundAnimationSettings({
+      ...DEFAULT_BACKGROUND_ANIMATION_SETTINGS,
+    });
+  }, []);
+
+  useEffect(() => {
+    saveBackgroundAnimationSettings(backgroundAnimationSettings);
+  }, [backgroundAnimationSettings]);
 
   // Auto-save the chat history to sessionStorage whenever messages change
   // and no stream is in flight.
@@ -301,6 +406,9 @@ function AppShell() {
   return (
     <Box
       sx={{
+        '--global-nav-bar-height': '38px',
+        position: 'relative',
+        isolation: 'isolate',
         height: '100%',
         width: '100%',
         display: 'flex',
@@ -308,6 +416,12 @@ function AppShell() {
         background: PAGE_GRADIENT,
       }}
     >
+      {backgroundAnimationSettings.enabled ? (
+        <AnimatedBackground
+          paused={backgroundAnimationSettings.paused}
+          opacity={backgroundAnimationSettings.opacity}
+        />
+      ) : null}
       <GlobalNavBar
         personalized={preferenceProfile.ready}
         sessionStats={sessionStats}
@@ -329,6 +443,8 @@ function AppShell() {
       <Box
         component="main"
         sx={{
+          position: 'relative',
+          zIndex: 1,
           flex: 1,
           minHeight: 0,
           display: 'flex',
@@ -351,6 +467,13 @@ function AppShell() {
                   promptSettings={promptSettings}
                   onApplyPrompt={handleApplyPrompt}
                   preferenceProfile={preferenceProfile}
+                  backgroundAnimationSettings={backgroundAnimationSettings}
+                  onBackgroundAnimationSettingsChange={
+                    handleBackgroundAnimationSettingsChange
+                  }
+                  onResetBackgroundAnimationSettings={
+                    handleResetBackgroundAnimationSettings
+                  }
                   errorMessage={errorMessage}
                   setErrorMessage={setErrorMessage}
                   successMessage={successMessage}

@@ -26,6 +26,7 @@ import {
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import SearchIcon from '@mui/icons-material/Search';
+import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../../styles/glass';
 
 interface SearchInputProps {
   value: string;
@@ -54,7 +55,16 @@ function SearchInput({
       : '0 / 0';
 
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+    <Box
+      sx={{
+        // Keep expanded search controls above the adjacent chat area.
+        position: 'relative',
+        zIndex: 1,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 0.5,
+      }}
+    >
       <TextField
         size="small"
         value={value}
@@ -82,7 +92,9 @@ function SearchInput({
             px: 0,
             borderRadius: '4px',
             color: '#f4f8fc',
-            backgroundColor: 'rgba(12, 34, 58, 0.2)',
+            backgroundColor: `rgba(12, 34, 58, ${GLASS_SURFACE_OPACITY})`,
+            ...glassBackdropSx,
+            boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
             transition: 'background-color 180ms ease',
             '& fieldset': {
               borderColor: 'rgba(169, 198, 226, 0.58)',

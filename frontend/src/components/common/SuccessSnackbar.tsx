@@ -1,3 +1,4 @@
+
 // frontend/src/components/common/SuccessSnackbar.tsx
 //
 // Success notification snackbar. Mirrors ErrorSnackbar but uses the MUI
@@ -18,8 +19,13 @@
 //
 // Position: top-center. Success notifications and errors are shown in
 // different corners so the two snackbars can never hide each other.
+// The top margin moves success notifications 30px below the default position
+// while preserving MUI responsive anchoring and the existing transition.
 
 import { Alert, Snackbar } from '@mui/material';
+
+const SUCCESS_SNACKBAR_BACKGROUND_COLOR = '#C1E9FF';
+const SUCCESS_SNACKBAR_TEXT_COLOR = '#17324f';
 
 interface SuccessSnackbarProps {
   open: boolean;
@@ -41,12 +47,23 @@ export default function SuccessSnackbar({
       autoHideDuration={autoHideDuration}
       onClose={onClose}
       anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+      sx={{ marginTop: '30px' }}
     >
       <Alert
         onClose={onClose}
         severity="success"
         variant="filled"
-        sx={{ width: '100%' }}
+        sx={{
+          width: '100%',
+          '&.MuiAlert-filled.MuiAlert-colorSuccess': {
+            backgroundColor: SUCCESS_SNACKBAR_BACKGROUND_COLOR,
+            backgroundImage: 'none',
+            color: SUCCESS_SNACKBAR_TEXT_COLOR,
+          },
+          '& .MuiAlert-icon, & .MuiAlert-action': {
+            color: SUCCESS_SNACKBAR_TEXT_COLOR,
+          },
+        }}
       >
         {message}
       </Alert>

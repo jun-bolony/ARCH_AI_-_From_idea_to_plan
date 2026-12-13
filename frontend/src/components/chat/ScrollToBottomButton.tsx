@@ -11,6 +11,7 @@
 
 import { Fab, Tooltip } from '@mui/material';
 import KeyboardDoubleArrowDownIcon from '@mui/icons-material/KeyboardDoubleArrowDown';
+import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../../styles/glass';
 
 interface ScrollToBottomButtonProps {
   visible: boolean;
@@ -29,7 +30,6 @@ export default function ScrollToBottomButton({
     <Tooltip title="Scroll to bottom" placement="left">
       <Fab
         size="small"
-        color="primary"
         onClick={onClick}
         aria-label="Scroll to bottom"
         sx={{
@@ -38,6 +38,25 @@ export default function ScrollToBottomButton({
           bottom: '100%',
           mb: 0.1,
           zIndex: (theme) => theme.zIndex.speedDial,
+          color: '#ffffff',
+          backgroundColor: `rgba(14, 39, 64, ${GLASS_SURFACE_OPACITY})`,
+          backgroundImage:
+            'linear-gradient(135deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.025))',
+          ...glassBackdropSx,
+          border: '1px solid rgba(190, 216, 239, 0.2)',
+          boxShadow: [
+            '0 8px 24px rgba(0, 10, 26, 0.3)',
+            'inset 0 0 0 1px rgba(190, 216, 239, 0.12)',
+            'inset 0 1px 0 rgba(255, 255, 255, 0.14)',
+          ].join(', '),
+          '& .MuiSvgIcon-root': {
+            color: '#ffffff',
+          },
+          '&:hover': {
+            backgroundColor: 'rgba(24, 52, 80, 0.62)',
+            backgroundImage:
+              'linear-gradient(135deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04))',
+          },
         }}
       >
         <KeyboardDoubleArrowDownIcon />

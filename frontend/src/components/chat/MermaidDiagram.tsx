@@ -1,4 +1,5 @@
 // frontend/src/components/chat/MermaidDiagram.tsx
+// v0.18.20: center the top-to-bottom diagram in a square export/display surface.
 //
 // Renders a Mermaid diagram from its textual definition.
 //
@@ -26,9 +27,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, CircularProgress } from '@mui/material';
+import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../../styles/glass';
 
 interface MermaidDiagramProps {
   code: string;
+  // Exposes the rendered SVG to the dialog without duplicating Mermaid rendering.
+  onSvgChange?: (svg: SVGSVGElement | null) => void;
 }
 
 // Module-level counter used to build unique DOM ids per
@@ -36,7 +40,10 @@ interface MermaidDiagramProps {
 // attempt, which is sufficient because JS is single-threaded.
 let renderCounter = 0;
 
-export default function MermaidDiagram({ code }: MermaidDiagramProps) {
+export default function MermaidDiagram({
+  code,
+  onSvgChange,
+}: MermaidDiagramProps) {
   const [svgContent, setSvgContent] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -103,11 +110,22 @@ export default function MermaidDiagram({ code }: MermaidDiagramProps) {
       return;
     }
     container.innerHTML = svgContent ?? '';
-  }, [svgContent]);
+    onSvgChange?.(container.querySelector('svg'));
+  }, [svgContent, onSvgChange]);
 
   if (isLoading) {
     return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
+      <Box
+        sx={{
+          display: 'flex',
+          flex: '1 1 0%',
+          minWidth: 0,
+          minHeight: 0,
+          width: '100%',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
         <CircularProgress />
       </Box>
     );
@@ -115,7 +133,7 @@ export default function MermaidDiagram({ code }: MermaidDiagramProps) {
 
   if (errorMessage !== null) {
     return (
-      <Box>
+      <Box sx={{ flex: '1 1 0%', minWidth: 0, minHeight: 0, overflow: 'auto' }}>
         <Alert severity="error" sx={{ mb: 2 }}>
           {errorMessage}
         </Alert>
@@ -124,9 +142,11 @@ export default function MermaidDiagram({ code }: MermaidDiagramProps) {
           sx={{
             m: 0,
             p: 2,
-            bgcolor: 'background.default',
-            border: 1,
-            borderColor: 'divider',
+            bgcolor: `rgba(5, 38, 79, ${GLASS_SURFACE_OPACITY})`,
+            backgroundImage:
+              'linear-gradient(135deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015))',
+            ...glassBackdropSx,
+            boxShadow: 'inset 0 0 0 1px rgba(190, 216, 239, 0.22)',
             borderRadius: 1,
             overflowX: 'auto',
             fontSize: 12,
@@ -142,19 +162,49 @@ export default function MermaidDiagram({ code }: MermaidDiagramProps) {
 
   return (
     <Box
-      ref={containerRef}
       sx={{
         display: 'flex',
+        flex: '1 1 0%',
+        width: '100%',
+        minWidth: 0,
+        minHeight: 0,
+        alignItems: 'center',
         justifyContent: 'center',
-        overflowX: 'auto',
-        p: 2,
-        bgcolor: 'background.paper',
-        borderRadius: 1,
-        '& svg': {
-          maxWidth: '100%',
-          height: 'auto',
-        },
+        overflow: 'hidden',
       }}
-    />
+    >
+      <Box
+        ref={containerRef}
+        sx={{
+          display: 'flex',
+          width: 'auto',
+          height: '100%',
+          aspectRatio: '1 / 1',
+          maxWidth: '100%',
+          maxHeight: '100%',
+          minWidth: 0,
+          minHeight: 0,
+          alignItems: 'center',
+          justifyContent: 'center',
+          overflow: 'hidden',
+          p: 2,
+          bgcolor: 'background.paper',
+          backgroundImage:
+            'linear-gradient(135deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02))',
+          ...glassBackdropSx,
+          boxShadow:
+            'inset 0 0 0 1px rgba(190, 216, 239, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+          borderRadius: 1,
+          '& svg': {
+            display: 'block',
+            width: 'auto',
+            height: 'auto',
+            maxWidth: '100%',
+            maxHeight: '100%',
+            flex: '0 1 auto',
+          },
+        }}
+      />
+    </Box>
   );
 }
