@@ -31,7 +31,11 @@
     "noPlanAvailable": "No hay ningún plan disponible para visualizar",
     "export": "Exportar",
     "viewOnGitHub": "Ver en GitHub",
-    "viewSourceOnGitHub": "Ver el código fuente en GitHub"
+    "viewSourceOnGitHub": "Ver el código fuente en GitHub",
+    "showSessionDashboard": "Mostrar el panel de sesión",
+    "hideSessionDashboard": "Ocultar el panel de sesión",
+    "hideLeftToolbar": "Ocultar la barra de herramientas izquierda",
+    "showLeftToolbar": "Mostrar la barra de herramientas izquierda"
   },
   "chat": {
     "stopDictation": "Detener dictado",
@@ -118,6 +122,7 @@
     "copyAsMarkdown": "Copiar como Markdown",
     "exportThisMessage": "Exportar este mensaje",
     "regenerateResponse": "Regenerar respuesta",
+    "moreActions": "Más acciones",
     "noMatchingRequest": "No hay ninguna solicitud coincidente",
     "regenerateDisabled": "No se puede regenerar: no hay ninguna solicitud coincidente",
     "diffStatistics": "Estadísticas de diferencias",
@@ -212,7 +217,8 @@
     "information": "El proveedor externo de IA que procesa tu solicitud puede utilizar los prompts para mejorar o entrenar sus modelos, según sus políticas y ajustes de datos. Este servicio no almacena los datos de tu chat en sus servidores.",
     "dataStored": "Tus datos se almacenan únicamente en esta pestaña del navegador.",
     "aiWarning": "Las respuestas generadas por IA pueden contener errores. Verifica la información importante.",
-    "ariaLabel": "Información sobre la privacidad de los datos"
+    "ariaLabel": "Información sobre la privacidad de los datos",
+    "dismiss": "Cerrar los avisos de privacidad"
   },
   "notifications": {
     "copied": "Copiado al portapapeles.",
@@ -300,5 +306,12 @@
   "navigation": {
     "emptyRequest": "Solicitud vacía",
     "orphanedAnswer": "Respuesta huérfana n.º {index}"
+  },
+  "mobileMenu": {
+    "open": "Opciones móviles",
+    "models": "Selección de modelos",
+    "operations": "Operaciones del chat",
+    "language": "Selección de idioma",
+    "hideAll": "Ocultar todo"
   }
 }

@@ -31,7 +31,11 @@
     "noPlanAvailable": "No plan available to visualize",
     "export": "Export",
     "viewOnGitHub": "View on GitHub",
-    "viewSourceOnGitHub": "View source on GitHub"
+    "viewSourceOnGitHub": "View source on GitHub",
+    "showSessionDashboard": "Show session dashboard",
+    "hideSessionDashboard": "Hide session dashboard",
+    "hideLeftToolbar": "Hide left toolbar",
+    "showLeftToolbar": "Show left toolbar"
   },
   "chat": {
     "stopDictation": "Stop dictation",
@@ -118,6 +122,7 @@
     "copyAsMarkdown": "Copy as Markdown",
     "exportThisMessage": "Export this message",
     "regenerateResponse": "Regenerate response",
+    "moreActions": "More actions",
     "noMatchingRequest": "No matching request",
     "regenerateDisabled": "Regenerate disabled: no matching request",
     "diffStatistics": "Diff statistics",
@@ -212,7 +217,8 @@
     "information": "The external AI provider that processes your request may use prompts to improve or train its models, depending on its data policies and settings. This service does not store your chat data on its servers.",
     "dataStored": "Your data is stored only in this browser tab.",
     "aiWarning": "AI-generated responses may contain errors. Verify important information.",
-    "ariaLabel": "Data privacy information"
+    "ariaLabel": "Data privacy information",
+    "dismiss": "Dismiss privacy notices"
   },
   "notifications": {
     "copied": "Copied to clipboard.",
@@ -300,5 +306,12 @@
   "navigation": {
     "emptyRequest": "Empty request",
     "orphanedAnswer": "Orphaned answer #{index}"
+  },
+  "mobileMenu": {
+    "open": "Mobile options",
+    "models": "Model selection",
+    "operations": "Chat operations",
+    "language": "Language selection",
+    "hideAll": "Hide all"
   }
 }

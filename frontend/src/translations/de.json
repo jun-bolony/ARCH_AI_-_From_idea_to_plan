@@ -31,7 +31,11 @@
     "noPlanAvailable": "Kein Plan zur Visualisierung verfügbar",
     "export": "Exportieren",
     "viewOnGitHub": "Auf GitHub ansehen",
-    "viewSourceOnGitHub": "Quellcode auf GitHub ansehen"
+    "viewSourceOnGitHub": "Quellcode auf GitHub ansehen",
+    "showSessionDashboard": "Sitzungsübersicht anzeigen",
+    "hideSessionDashboard": "Sitzungsübersicht ausblenden",
+    "hideLeftToolbar": "Linke Werkzeugleiste ausblenden",
+    "showLeftToolbar": "Linke Werkzeugleiste anzeigen"
   },
   "chat": {
     "stopDictation": "Diktat beenden",
@@ -118,6 +122,7 @@
     "copyAsMarkdown": "Als Markdown kopieren",
     "exportThisMessage": "Diese Nachricht exportieren",
     "regenerateResponse": "Antwort neu generieren",
+    "moreActions": "Weitere Aktionen",
     "noMatchingRequest": "Keine passende Anfrage",
     "regenerateDisabled": "Neugenerierung deaktiviert: keine passende Anfrage",
     "diffStatistics": "Diff-Statistik",
@@ -212,7 +217,8 @@
     "information": "Der externe KI-Anbieter, der deine Anfrage verarbeitet, kann Prompts abhängig von seinen Datenschutzrichtlinien und Einstellungen zur Verbesserung oder zum Training seiner Modelle verwenden. Dieser Dienst speichert deine Chatdaten nicht auf seinen Servern.",
     "dataStored": "Deine Daten werden nur in diesem Browser-Tab gespeichert.",
     "aiWarning": "KI-generierte Antworten können Fehler enthalten. Überprüfe wichtige Informationen.",
-    "ariaLabel": "Informationen zum Datenschutz"
+    "ariaLabel": "Informationen zum Datenschutz",
+    "dismiss": "Datenschutzhinweise schließen"
   },
   "notifications": {
     "copied": "In die Zwischenablage kopiert.",
@@ -300,5 +306,12 @@
   "navigation": {
     "emptyRequest": "Leere Anfrage",
     "orphanedAnswer": "Verwaiste Antwort #{index}"
+  },
+  "mobileMenu": {
+    "open": "Mobile Optionen",
+    "models": "Modellauswahl",
+    "operations": "Chat-Aktionen",
+    "language": "Sprachauswahl",
+    "hideAll": "Alle ausblenden"
   }
 }

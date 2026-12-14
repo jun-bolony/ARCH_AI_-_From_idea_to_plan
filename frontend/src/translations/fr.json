@@ -31,7 +31,11 @@
     "noPlanAvailable": "Aucun plan disponible à visualiser",
     "export": "Exporter",
     "viewOnGitHub": "Voir sur GitHub",
-    "viewSourceOnGitHub": "Voir le code source sur GitHub"
+    "viewSourceOnGitHub": "Voir le code source sur GitHub",
+    "showSessionDashboard": "Afficher le tableau de bord de session",
+    "hideSessionDashboard": "Masquer le tableau de bord de session",
+    "hideLeftToolbar": "Masquer la barre d’outils gauche",
+    "showLeftToolbar": "Afficher la barre d’outils gauche"
   },
   "chat": {
     "stopDictation": "Arrêter la dictée",
@@ -118,6 +122,7 @@
     "copyAsMarkdown": "Copier en Markdown",
     "exportThisMessage": "Exporter ce message",
     "regenerateResponse": "Régénérer la réponse",
+    "moreActions": "Plus d’actions",
     "noMatchingRequest": "Aucune requête correspondante",
     "regenerateDisabled": "Régénération désactivée : aucune requête correspondante",
     "diffStatistics": "Statistiques des différences",
@@ -212,7 +217,8 @@
     "information": "Le fournisseur d’IA externe qui traite votre requête peut utiliser les prompts pour améliorer ou entraîner ses modèles, selon ses politiques et paramètres de données. Ce service ne stocke pas les données de votre chat sur ses serveurs.",
     "dataStored": "Vos données sont stockées uniquement dans cet onglet du navigateur.",
     "aiWarning": "Les réponses générées par l’IA peuvent contenir des erreurs. Vérifiez les informations importantes.",
-    "ariaLabel": "Informations sur la confidentialité des données"
+    "ariaLabel": "Informations sur la confidentialité des données",
+    "dismiss": "Fermer les avis de confidentialité"
   },
   "notifications": {
     "copied": "Copié dans le presse-papiers.",
@@ -300,5 +306,12 @@
   "navigation": {
     "emptyRequest": "Requête vide",
     "orphanedAnswer": "Réponse orpheline n° {index}"
+  },
+  "mobileMenu": {
+    "open": "Options mobiles",
+    "models": "Sélection des modèles",
+    "operations": "Opérations du chat",
+    "language": "Sélection de la langue",
+    "hideAll": "Tout masquer"
   }
 }

@@ -46,6 +46,7 @@ function MarkdownContentComponent({
         maxWidth: '100%',
         minWidth: 0,
         p: 1.25,
+        px: { xs: 0, sm: 1.25 },
         overflow: 'hidden',
         wordBreak: 'break-word',
         // Paragraphs

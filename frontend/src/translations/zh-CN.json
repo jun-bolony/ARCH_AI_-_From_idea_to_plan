@@ -31,7 +31,11 @@
     "noPlanAvailable": "没有可供可视化的方案",
     "export": "导出",
     "viewOnGitHub": "在 GitHub 上查看",
-    "viewSourceOnGitHub": "在 GitHub 上查看源代码"
+    "viewSourceOnGitHub": "在 GitHub 上查看源代码",
+    "showSessionDashboard": "显示会话仪表板",
+    "hideSessionDashboard": "隐藏会话仪表板",
+    "hideLeftToolbar": "隐藏左侧工具栏",
+    "showLeftToolbar": "显示左侧工具栏"
   },
   "chat": {
     "stopDictation": "停止听写",
@@ -118,6 +122,7 @@
     "copyAsMarkdown": "复制为 Markdown",
     "exportThisMessage": "导出此消息",
     "regenerateResponse": "重新生成回复",
+    "moreActions": "更多操作",
     "noMatchingRequest": "没有匹配的请求",
     "regenerateDisabled": "无法重新生成：没有匹配的请求",
     "diffStatistics": "差异统计",
@@ -212,7 +217,8 @@
     "information": "处理你请求的外部 AI 服务提供商可能会根据其数据政策和设置，使用提示词改进或训练模型。本服务不会在其服务器上存储你的聊天数据。",
     "dataStored": "你的数据仅存储在此浏览器标签页中。",
     "aiWarning": "AI 生成的回复可能包含错误。请核实重要信息。",
-    "ariaLabel": "数据隐私信息"
+    "ariaLabel": "数据隐私信息",
+    "dismiss": "关闭隐私提示"
   },
   "notifications": {
     "copied": "已复制到剪贴板。",
@@ -300,5 +306,12 @@
   "navigation": {
     "emptyRequest": "空请求",
     "orphanedAnswer": "孤立的回答 #{index}"
+  },
+  "mobileMenu": {
+    "open": "移动选项",
+    "models": "模型选择",
+    "operations": "聊天操作",
+    "language": "语言选择",
+    "hideAll": "全部隐藏"
   }
 }

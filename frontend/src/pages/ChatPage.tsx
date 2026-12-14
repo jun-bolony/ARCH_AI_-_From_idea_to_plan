@@ -1,4 +1,5 @@
 // v0.18.23: match the privacy-note separator to the response-metrics divider.
+// v0.18.24: the left sidebar toolbar can slide off-screen and persist its visibility.
 // Main chat page: message feed, model selector, input, streaming state,
 // error surface, session-wide search and expand/collapse controls.
 //
@@ -398,6 +399,7 @@ import {
   ListItemIcon,
   ListItemText,
   ListSubheader,
+  Menu,
   MenuItem,
   Paper,
   Popover,
@@ -410,6 +412,7 @@ import type { SelectChangeEvent } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CallSplitIcon from '@mui/icons-material/CallSplit';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
+import CloseOutlinedIcon from '@mui/icons-material/CloseOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
@@ -418,6 +421,10 @@ import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import PauseCircleOutlineOutlinedIcon from '@mui/icons-material/PauseCircleOutlineOutlined';
 import PlayCircleOutlineOutlinedIcon from '@mui/icons-material/PlayCircleOutlineOutlined';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
+import KeyboardArrowLeftRoundedIcon from '@mui/icons-material/KeyboardArrowLeftRounded';
+import KeyboardArrowRightRoundedIcon from '@mui/icons-material/KeyboardArrowRightRounded';
+import MoreVertIcon from '@mui/icons-material/MoreVert';
+import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import ChatInput from '../components/chat/ChatInput';
 import ChatNavRail from '../components/chat/ChatNavRail';
 import ExportMenu from '../components/chat/ExportMenu';
@@ -464,6 +471,10 @@ import { parseProjectResponse } from '../utils/parseProjectPlan';
 import { clearHistory } from '../utils/sessionStorage';
 import type { PromptSettings } from '../utils/promptStorage';
 import type { BackgroundAnimationSettings } from '../utils/backgroundAnimation';
+import {
+  loadLeftToolbarExpanded,
+  saveLeftToolbarExpanded,
+} from '../utils/leftToolbarStorage';
 import { formatPreferenceBlock } from '../utils/preferences';
 import type { PreferenceProfile } from '../utils/preferences';
 import {
@@ -587,6 +598,34 @@ function ChatPage({
   onCancelImport,
 }: ChatPageProps) {
   const { t } = useLanguage();
+  const [isPrivacyNoticeVisible, setIsPrivacyNoticeVisible] = useState(true);
+  const [mobileMenuAnchorEl, setMobileMenuAnchorEl] = useState<HTMLElement | null>(
+    null,
+  );
+  const [isMobileModelsVisible, setIsMobileModelsVisible] = useState(false);
+  const [isMobileOperationsVisible, setIsMobileOperationsVisible] =
+    useState(false);
+  const [isMobileLanguageVisible, setIsMobileLanguageVisible] =
+    useState(false);
+  const isMobileMenuOpen = Boolean(mobileMenuAnchorEl);
+  const hasVisibleMobilePanels =
+    isMobileModelsVisible ||
+    isMobileOperationsVisible ||
+    isMobileLanguageVisible;
+
+  const handleToggleMobilePanel = (
+    panel: 'models' | 'operations' | 'language',
+  ): void => {
+    if (panel === 'models') {
+      setIsMobileModelsVisible((visible) => !visible);
+    } else if (panel === 'operations') {
+      setIsMobileOperationsVisible((visible) => !visible);
+    } else {
+      setIsMobileLanguageVisible((visible) => !visible);
+    }
+    setMobileMenuAnchorEl(null);
+  };
+
   const [selectedMermaidCode, setSelectedMermaidCode] = useState<string | null>(
     null,
   );
@@ -595,8 +634,19 @@ function ChatPage({
     new Set(),
   );
   const [searchQuery, setSearchQuery] = useState('');
+  const [isLeftToolbarExpanded, setIsLeftToolbarExpanded] = useState(
+    loadLeftToolbarExpanded,
+  );
   const [backgroundAnimationSettingsAnchorEl, setBackgroundAnimationSettingsAnchorEl] =
     useState<HTMLElement | null>(null);
+
+  const handleHideMobilePanels = (): void => {
+    setIsMobileModelsVisible(false);
+    setIsMobileOperationsVisible(false);
+    setIsMobileLanguageVisible(false);
+    setMobileMenuAnchorEl(null);
+    setBackgroundAnimationSettingsAnchorEl(null);
+  };
   const [isClearDialogOpen, setIsClearDialogOpen] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const [compareModelA, setCompareModelA] = useState<string>(
@@ -607,11 +657,21 @@ function ChatPage({
   );
   const [diffModePairs, setDiffModePairs] = useState<Set<string>>(new Set());
 
+  const handleToggleLeftToolbar = (): void => {
+    const nextExpanded = !isLeftToolbarExpanded;
+    if (!nextExpanded) {
+      setBackgroundAnimationSettingsAnchorEl(null);
+    }
+    setIsLeftToolbarExpanded(nextExpanded);
+    saveLeftToolbarExpanded(nextExpanded);
+  };
+
   // Sliding window start for the navigation rail (v0.17.6). Only
   // meaningful when windowing is active (total anchors > RAIL_WINDOW_SIZE).
   const [railWindowStart, setRailWindowStart] = useState(0);
 
   const [feedHasOverflow, setFeedHasOverflow] = useState(false);
+  const [inputAreaHeight, setInputAreaHeight] = useState(0);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const inputAreaRef = useRef<HTMLDivElement>(null);
   const feedContentRef = useRef<HTMLDivElement>(null);
@@ -658,6 +718,9 @@ function ChatPage({
 
     const updateBottomClearance = (): void => {
       const overlayHeight = inputArea.getBoundingClientRect().height;
+      setInputAreaHeight((previous) =>
+        Math.abs(previous - overlayHeight) < 1 ? previous : overlayHeight,
+      );
 
       container.style.setProperty(
         '--feed-bottom-clearance',
@@ -2429,11 +2492,97 @@ function ChatPage({
           position: 'fixed',
           top: 'calc(var(--global-nav-bar-height, 38px) + 16px)',
           right: 16,
-          zIndex: (theme) => theme.zIndex.appBar + 1,
-          display: 'flex',
+          zIndex: (theme) => theme.zIndex.appBar + 2,
+          display: 'none',
+          '@media (min-width: 1300px)': { display: 'flex' },
         }}
       >
         <LanguageSwitcher />
+      </Box>
+      <Box
+        sx={{
+          position: 'fixed',
+          top: 'calc(var(--global-nav-bar-height, 38px) + 12px)',
+          right: 12,
+          zIndex: (theme) => theme.zIndex.appBar + 3,
+          display: 'flex',
+          '@media (min-width: 1300px)': { display: 'none' },
+          flexDirection: 'column',
+          alignItems: 'flex-end',
+          gap: 0.75,
+        }}
+      >
+        <Tooltip title={t('mobileMenu.open')}>
+          <IconButton
+            size="small"
+            aria-label={t('mobileMenu.open')}
+            aria-haspopup="menu"
+            aria-expanded={isMobileMenuOpen}
+            onClick={(event) => setMobileMenuAnchorEl(event.currentTarget)}
+            sx={{
+              width: 34,
+              height: 34,
+              color: '#f5f8fc',
+              border: '1px solid rgba(169, 198, 226, 0.25)',
+              background: 'rgba(7, 30, 54, 0.72)',
+              backdropFilter: 'blur(16px)',
+              '&:hover': { background: 'rgba(31, 66, 101, 0.82)' },
+            }}
+          >
+            <MoreVertIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Menu
+          anchorEl={mobileMenuAnchorEl}
+          open={isMobileMenuOpen}
+          onClose={() => setMobileMenuAnchorEl(null)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+          slotProps={{
+            paper: {
+              sx: {
+                minWidth: 220,
+                color: '#f5f8fc',
+                border: '1px solid rgba(151, 190, 226, 0.24)',
+                borderRadius: '12px',
+                background: 'rgba(7, 30, 54, 0.94)',
+                backdropFilter: 'blur(18px)',
+                '& .MuiMenuItem-root': {
+                  gap: 1,
+                  justifyContent: 'space-between',
+                },
+              },
+            },
+          }}
+        >
+          <MenuItem onClick={() => handleToggleMobilePanel('models')}>
+            {t('mobileMenu.models')}
+            {isMobileModelsVisible ? (
+              <CheckRoundedIcon fontSize="small" />
+            ) : null}
+          </MenuItem>
+          <MenuItem onClick={() => handleToggleMobilePanel('operations')}>
+            {t('mobileMenu.operations')}
+            {isMobileOperationsVisible ? (
+              <CheckRoundedIcon fontSize="small" />
+            ) : null}
+          </MenuItem>
+          <MenuItem onClick={() => handleToggleMobilePanel('language')}>
+            {t('mobileMenu.language')}
+            {isMobileLanguageVisible ? (
+              <CheckRoundedIcon fontSize="small" />
+            ) : null}
+          </MenuItem>
+          <Divider sx={{ my: 0.5, borderColor: 'rgba(190, 216, 239, 0.18)' }} />
+          <MenuItem
+            disabled={!hasVisibleMobilePanels}
+            onClick={handleHideMobilePanels}
+            sx={{ color: hasVisibleMobilePanels ? '#ffb4b4' : undefined }}
+          >
+            {t('mobileMenu.hideAll')}
+          </MenuItem>
+        </Menu>
+        {isMobileLanguageVisible ? <LanguageSwitcher /> : null}
       </Box>
       {navRailVisible ? (
         <Box
@@ -2503,9 +2652,21 @@ function ChatPage({
             flex: '0 0 clamp(200px, calc(50vw - 450px), 320px)',
             maxWidth: 320,
             minWidth: 200,
-            display: 'none',
+            display: hasVisibleMobilePanels ? 'flex' : 'none',
+            position: 'fixed',
+            inset: 0,
+            width: '100vw',
+            height: '100dvh',
+            zIndex: (theme) => theme.zIndex.appBar + 1,
+            pointerEvents: 'none',
             '@media (min-width: 1300px)': {
               display: 'flex',
+              position: 'static',
+              inset: 'auto',
+              width: 'auto',
+              height: 'auto',
+              zIndex: 'auto',
+              pointerEvents: 'auto',
             },
             flexDirection: 'column',
             justifyContent: 'space-between',
@@ -2515,129 +2676,71 @@ function ChatPage({
           }}
         >
           {/* Top of left sidebar */}
-          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, px: 2 }}>
-            <SearchInput
-              value={searchQuery}
-              onChange={setSearchQuery}
-              currentIndex={currentMatchIndex}
-              totalMatches={totalMatches}
-              onPrev={handlePrevMatch}
-              onNext={handleNextMatch}
-            />
+          <Box
+            sx={{
+              position: 'relative',
+              width: '100%',
+              minWidth: 0,
+              '@media (max-width: 1299px)': {
+                position: 'fixed',
+                top: 'calc(var(--global-nav-bar-height, 38px) + 12px)',
+                left: 15,
+                width: 'min(280px, calc(100vw - 40px))',
+                display: isMobileOperationsVisible ? 'block' : 'none',
+                pointerEvents: 'auto',
+                zIndex: 1,
+              },
+            }}
+          >
             <Box
+              aria-hidden={!isLeftToolbarExpanded && !isMobileOperationsVisible}
               sx={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 1,
-                alignItems: 'flex-start',
+                gap: 3,
+                px: 2,
+                '@media (max-width: 1299px)': {
+                  px: 0,
+                },
+                boxSizing: 'border-box',
+                transform: (isLeftToolbarExpanded || isMobileOperationsVisible)
+                  ? 'translateX(0)'
+                  : 'translateX(-100%)',
+                visibility:
+                  isLeftToolbarExpanded || isMobileOperationsVisible
+                    ? 'visible'
+                    : 'hidden',
+                pointerEvents:
+                  isLeftToolbarExpanded || isMobileOperationsVisible
+                    ? 'auto'
+                    : 'none',
+                transition:
+                  isLeftToolbarExpanded || isMobileOperationsVisible
+                    ? 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s'
+                    : 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 420ms',
+                '@media (prefers-reduced-motion: reduce)': {
+                  transition: 'none',
+                },
               }}
             >
+              <SearchInput
+                value={searchQuery}
+                onChange={setSearchQuery}
+                currentIndex={currentMatchIndex}
+                totalMatches={totalMatches}
+                onPrev={handlePrevMatch}
+                onNext={handleNextMatch}
+              />
               <Box
-                ref={clearHistoryContainerRef}
                 sx={{
-                  position: 'relative',
-                  width: 36,
-                  height: 34,
-                  overflow: 'hidden',
-                  borderRadius: '4px',
-                  transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
-                  '&:hover, &:has(.sidebar-action-button:focus-visible)': {
-                    width: 'var(--sidebar-action-expanded-width, 164px)',
-                  },
-                  '& .sidebar-action-label': {
-                    display: 'inline-block',
-                    maxWidth: 0,
-                    opacity: 0,
-                    overflow: 'hidden',
-                    whiteSpace: 'nowrap',
-                    marginLeft: 0,
-                    transition: 'max-width 220ms ease, opacity 160ms ease, margin-left 180ms ease',
-                  },
-                  '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label': {
-                    maxWidth: 320,
-                    opacity: 1,
-                    marginLeft: '6px',
-                  },
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 1,
+                  alignItems: 'flex-start',
                 }}
               >
                 <Box
-                  component="span"
-                  ref={clearHistoryMeasurementRef}
-                  aria-hidden="true"
-                  sx={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    display: 'inline-block',
-                    visibility: 'hidden',
-                    pointerEvents: 'none',
-                    whiteSpace: 'nowrap',
-                    typography: 'button',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  {clearHistoryLabel}
-                </Box>
-                <Box
-                  component="span"
-                  ref={clearHistoryReferenceRef}
-                  aria-hidden="true"
-                  sx={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    display: 'inline-block',
-                    visibility: 'hidden',
-                    pointerEvents: 'none',
-                    whiteSpace: 'nowrap',
-                    typography: 'button',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  {translations.en.chat.clearHistory}
-                </Box>
-                <Button
-                  className="sidebar-action-button"
-                  size="small"
-                  variant="outlined"
-                  color="error"
-                  startIcon={<DeleteOutlinedIcon />}
-                  onClick={handleOpenClearDialog}
-                  disabled={!canClearHistory}
-                  aria-label={t('chat.clearHistory')}
-                  sx={{
-                    width: '100%',
-                    minWidth: 36,
-                    height: 34,
-                    px: 1,
-                    justifyContent: 'flex-start',
-                    borderColor: 'rgba(255, 111, 118, 0.72)',
-                    color: '#ff777e',
-                    backgroundColor: 'rgba(12, 34, 58, 0.2)',
-                    borderRadius: '4px',
-                    '&:hover': {
-                      borderColor: '#ff8b91',
-                      backgroundColor: 'rgba(255, 105, 115, 0.12)',
-                    },
-                    '&.Mui-disabled': {
-                      borderColor: 'rgba(255, 111, 118, 0.24)',
-                      color: 'rgba(255, 130, 138, 0.42)',
-                    },
-                    '& .MuiButton-startIcon': {
-                      ml: 0,
-                      mr: 0,
-                      flexShrink: 0,
-                    },
-                  }}
-                >
-                  <Box component="span" className="sidebar-action-label">
-                    {clearHistoryLabel}
-                  </Box>
-                </Button>
-              </Box>
-              {planIds.length > 0 ? (
-                <Box
-                  ref={expandCollapseContainerRef}
+                  ref={clearHistoryContainerRef}
                   sx={{
                     position: 'relative',
                     width: 36,
@@ -2646,7 +2749,7 @@ function ChatPage({
                     borderRadius: '4px',
                     transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
                     '&:hover, &:has(.sidebar-action-button:focus-visible)': {
-                      width: 'var(--sidebar-action-expanded-width, 138px)',
+                      width: 'var(--sidebar-action-expanded-width, 164px)',
                     },
                     '& .sidebar-action-label': {
                       display: 'inline-block',
@@ -2654,17 +2757,19 @@ function ChatPage({
                       opacity: 0,
                       overflow: 'hidden',
                       whiteSpace: 'nowrap',
-                      transition: 'max-width 220ms ease, opacity 160ms ease',
+                      marginLeft: 0,
+                      transition: 'max-width 220ms ease, opacity 160ms ease, margin-left 180ms ease',
                     },
                     '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label': {
                       maxWidth: 320,
                       opacity: 1,
+                      marginLeft: '6px',
                     },
                   }}
                 >
                   <Box
                     component="span"
-                    ref={expandCollapseMeasurementRef}
+                    ref={clearHistoryMeasurementRef}
                     aria-hidden="true"
                     sx={{
                       position: 'absolute',
@@ -2678,11 +2783,11 @@ function ChatPage({
                       textTransform: 'uppercase',
                     }}
                   >
-                    {expandCollapseLabel}
+                    {clearHistoryLabel}
                   </Box>
                   <Box
                     component="span"
-                    ref={expandCollapseReferenceRef}
+                    ref={clearHistoryReferenceRef}
                     aria-hidden="true"
                     sx={{
                       position: 'absolute',
@@ -2696,37 +2801,34 @@ function ChatPage({
                       textTransform: 'uppercase',
                     }}
                   >
-                    {allPlansExpanded
-                      ? translations.en.chat.collapseAll
-                      : translations.en.chat.expandAll}
+                    {translations.en.chat.clearHistory}
                   </Box>
                   <Button
                     className="sidebar-action-button"
                     size="small"
                     variant="outlined"
-                    startIcon={
-                      allPlansExpanded ? <UnfoldLessIcon /> : <UnfoldMoreIcon />
-                    }
-                    onClick={handleToggleAll}
-                    disabled={isStreaming}
-                    aria-label={allPlansExpanded ? t('chat.collapseAll') : t('chat.expandAll')}
+                    color="error"
+                    startIcon={<DeleteOutlinedIcon />}
+                    onClick={handleOpenClearDialog}
+                    disabled={!canClearHistory}
+                    aria-label={t('chat.clearHistory')}
                     sx={{
                       width: '100%',
                       minWidth: 36,
                       height: 34,
                       px: 1,
                       justifyContent: 'flex-start',
-                      borderColor: 'rgba(154, 190, 224, 0.72)',
-                      color: '#a9c8e8',
+                      borderColor: 'rgba(255, 111, 118, 0.72)',
+                      color: '#ff777e',
                       backgroundColor: 'rgba(12, 34, 58, 0.2)',
                       borderRadius: '4px',
                       '&:hover': {
-                        borderColor: '#c0ddf8',
-                        backgroundColor: 'rgba(127, 180, 226, 0.12)',
+                        borderColor: '#ff8b91',
+                        backgroundColor: 'rgba(255, 105, 115, 0.12)',
                       },
                       '&.Mui-disabled': {
-                        borderColor: 'rgba(154, 190, 224, 0.24)',
-                        color: 'rgba(169, 200, 232, 0.42)',
+                        borderColor: 'rgba(255, 111, 118, 0.24)',
+                        color: 'rgba(255, 130, 138, 0.42)',
                       },
                       '& .MuiButton-startIcon': {
                         ml: 0,
@@ -2736,240 +2838,453 @@ function ChatPage({
                     }}
                   >
                     <Box component="span" className="sidebar-action-label">
-                      {expandCollapseLabel}
+                      {clearHistoryLabel}
                     </Box>
                   </Button>
                 </Box>
-              ) : null}
-              <Box
-                ref={backgroundAnimationContainerRef}
+                {planIds.length > 0 ? (
+                  <Box
+                    ref={expandCollapseContainerRef}
+                    sx={{
+                      position: 'relative',
+                      width: 36,
+                      height: 34,
+                      overflow: 'hidden',
+                      borderRadius: '4px',
+                      transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+                      '&:hover, &:has(.sidebar-action-button:focus-visible)': {
+                        width: 'var(--sidebar-action-expanded-width, 138px)',
+                      },
+                      '& .sidebar-action-label': {
+                        display: 'inline-block',
+                        maxWidth: 0,
+                        opacity: 0,
+                        overflow: 'hidden',
+                        whiteSpace: 'nowrap',
+                        transition: 'max-width 220ms ease, opacity 160ms ease',
+                      },
+                      '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label': {
+                        maxWidth: 320,
+                        opacity: 1,
+                      },
+                    }}
+                  >
+                    <Box
+                      component="span"
+                      ref={expandCollapseMeasurementRef}
+                      aria-hidden="true"
+                      sx={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        display: 'inline-block',
+                        visibility: 'hidden',
+                        pointerEvents: 'none',
+                        whiteSpace: 'nowrap',
+                        typography: 'button',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      {expandCollapseLabel}
+                    </Box>
+                    <Box
+                      component="span"
+                      ref={expandCollapseReferenceRef}
+                      aria-hidden="true"
+                      sx={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        display: 'inline-block',
+                        visibility: 'hidden',
+                        pointerEvents: 'none',
+                        whiteSpace: 'nowrap',
+                        typography: 'button',
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      {allPlansExpanded
+                        ? translations.en.chat.collapseAll
+                        : translations.en.chat.expandAll}
+                    </Box>
+                    <Button
+                      className="sidebar-action-button"
+                      size="small"
+                      variant="outlined"
+                      startIcon={
+                        allPlansExpanded ? <UnfoldLessIcon /> : <UnfoldMoreIcon />
+                      }
+                      onClick={handleToggleAll}
+                      disabled={isStreaming}
+                      aria-label={allPlansExpanded ? t('chat.collapseAll') : t('chat.expandAll')}
+                      sx={{
+                        width: '100%',
+                        minWidth: 36,
+                        height: 34,
+                        px: 1,
+                        justifyContent: 'flex-start',
+                        borderColor: 'rgba(154, 190, 224, 0.72)',
+                        color: '#a9c8e8',
+                        backgroundColor: 'rgba(12, 34, 58, 0.2)',
+                        borderRadius: '4px',
+                        '&:hover': {
+                          borderColor: '#c0ddf8',
+                          backgroundColor: 'rgba(127, 180, 226, 0.12)',
+                        },
+                        '&.Mui-disabled': {
+                          borderColor: 'rgba(154, 190, 224, 0.24)',
+                          color: 'rgba(169, 200, 232, 0.42)',
+                        },
+                        '& .MuiButton-startIcon': {
+                          ml: 0,
+                          mr: 0,
+                          flexShrink: 0,
+                        },
+                      }}
+                    >
+                      <Box component="span" className="sidebar-action-label">
+                        {expandCollapseLabel}
+                      </Box>
+                    </Button>
+                  </Box>
+                ) : null}
+                <Box
+                  ref={backgroundAnimationContainerRef}
+                  sx={{
+                    position: 'relative',
+                    width: 36,
+                    height: 34,
+                    overflow: 'hidden',
+                    borderRadius: '4px',
+                    flexShrink: 0,
+                    transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
+                    '&:hover, &:has(.sidebar-action-button:focus-visible), &:has(.sidebar-action-button[aria-expanded="true"])': {
+                      width: 'var(--sidebar-action-expanded-width, 204px)',
+                    },
+                    '& .sidebar-action-label': {
+                      display: 'inline-block',
+                      maxWidth: 0,
+                      opacity: 0,
+                      overflow: 'hidden',
+                      whiteSpace: 'nowrap',
+                      marginLeft: 0,
+                      transition: 'max-width 220ms ease, opacity 160ms ease, margin-left 180ms ease',
+                    },
+                    '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label, &:has(.sidebar-action-button[aria-expanded="true"]) .sidebar-action-label': {
+                      maxWidth: 320,
+                      opacity: 1,
+                      marginLeft: '8px',
+                    },
+                  }}
+                >
+                  <Box
+                    component="span"
+                    ref={backgroundAnimationMeasurementRef}
+                    aria-hidden="true"
+                    sx={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      display: 'inline-block',
+                      visibility: 'hidden',
+                      pointerEvents: 'none',
+                      whiteSpace: 'nowrap',
+                      typography: 'button',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    {backgroundAnimationLabel}
+                  </Box>
+                  <Box
+                    component="span"
+                    ref={backgroundAnimationReferenceRef}
+                    aria-hidden="true"
+                    sx={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      display: 'inline-block',
+                      visibility: 'hidden',
+                      pointerEvents: 'none',
+                      whiteSpace: 'nowrap',
+                      typography: 'button',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    {backgroundAnimationSettings.enabled
+                      ? translations.en.background.disable
+                      : translations.en.background.enable}
+                  </Box>
+                  <Button
+                    className="sidebar-action-button"
+                    size="small"
+                    variant="outlined"
+                    startIcon={
+                      backgroundAnimationSettings.enabled ? (
+                        <VisibilityIcon />
+                      ) : (
+                        <VisibilityOffIcon />
+                      )
+                    }
+                    onClick={(event) => {
+                      const anchor = event.currentTarget;
+                      setBackgroundAnimationSettingsAnchorEl((currentAnchor) =>
+                        currentAnchor ? null : anchor,
+                      );
+                    }}
+                    aria-label={t('background.openSettings')}
+                    aria-haspopup="dialog"
+                    aria-expanded={Boolean(backgroundAnimationSettingsAnchorEl)}
+                    sx={{
+                      width: '100%',
+                      minWidth: 36,
+                      height: 34,
+                      px: 1,
+                      justifyContent: 'flex-start',
+                      whiteSpace: 'nowrap',
+                      borderColor: 'rgba(154, 190, 224, 0.72)',
+                      color: '#a9c8e8',
+                      backgroundColor: 'rgba(12, 34, 58, 0.2)',
+                      borderRadius: '4px',
+                      '&:hover': {
+                        borderColor: '#c0ddf8',
+                        backgroundColor: 'rgba(127, 180, 226, 0.12)',
+                      },
+                      '& .MuiButton-startIcon': {
+                        ml: 0,
+                        mr: 0,
+                        flexShrink: 0,
+                      },
+                    }}
+                  >
+                    <Box component="span" className="sidebar-action-label">
+                      {backgroundAnimationLabel}
+                    </Box>
+                  </Button>
+                  <Popover
+                    open={Boolean(backgroundAnimationSettingsAnchorEl)}
+                    anchorEl={backgroundAnimationSettingsAnchorEl}
+                    onClose={() => setBackgroundAnimationSettingsAnchorEl(null)}
+                    anchorOrigin={{ vertical: 'center', horizontal: 'right' }}
+                    transformOrigin={{ vertical: 'center', horizontal: 'left' }}
+                  >
+                    <Box
+                      role="dialog"
+                      aria-label={t('background.settings')}
+                      sx={{
+                        width: 288,
+                        maxWidth: 'calc(100vw - 32px)',
+                        p: 2,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 1.5,
+                      }}
+                    >
+                      <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                        {t('background.title')}
+                      </Typography>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={
+                          backgroundAnimationSettings.enabled ? (
+                            <VisibilityOffIcon />
+                          ) : (
+                            <VisibilityIcon />
+                          )
+                        }
+                        onClick={() =>
+                          onBackgroundAnimationSettingsChange({
+                            enabled: !backgroundAnimationSettings.enabled,
+                          })
+                        }
+                        fullWidth
+                        sx={{ justifyContent: 'flex-start' }}
+                      >
+                        {backgroundAnimationSettings.enabled
+                          ? t('background.disable')
+                          : t('background.enable')}
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={
+                          backgroundAnimationSettings.paused ? (
+                            <PlayCircleOutlineOutlinedIcon />
+                          ) : (
+                            <PauseCircleOutlineOutlinedIcon />
+                          )
+                        }
+                        onClick={() =>
+                          onBackgroundAnimationSettingsChange({
+                            paused: !backgroundAnimationSettings.paused,
+                          })
+                        }
+                        disabled={!backgroundAnimationSettings.enabled}
+                        fullWidth
+                        sx={{ justifyContent: 'flex-start' }}
+                      >
+                        {backgroundAnimationSettings.paused
+                          ? t('background.resume')
+                          : t('background.pause')}
+                      </Button>
+                      <Box sx={{ px: 0.5, pt: 0.5 }}>
+                        <Box
+                          sx={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            mb: 0.5,
+                          }}
+                        >
+                          <Typography variant="body2">{t('background.opacity')}</Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {backgroundAnimationSettings.opacity}%
+                          </Typography>
+                        </Box>
+                        <Slider
+                          size="small"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={backgroundAnimationSettings.opacity}
+                          onChange={(_, value) =>
+                            onBackgroundAnimationSettingsChange({
+                              opacity: Array.isArray(value) ? (value[0] ?? backgroundAnimationSettings.opacity) : value,
+                            })
+                          }
+                          valueLabelDisplay="auto"
+                          valueLabelFormat={(value) => `${value}%`}
+                          aria-label={t('background.opacityAria')}
+                        />
+                      </Box>
+                      <Button
+                        size="small"
+                        color="inherit"
+                        variant="text"
+                        startIcon={<RestartAltIcon />}
+                        onClick={onResetBackgroundAnimationSettings}
+                        fullWidth
+                        sx={{ justifyContent: 'flex-start' }}
+                      >
+                        {t('background.reset')}
+                      </Button>
+                    </Box>
+                  </Popover>
+                </Box>
+                <Tooltip title={t('nav.hideLeftToolbar')} placement="right" arrow>
+                  <IconButton
+                    disableRipple
+                    size="small"
+                    onClick={handleToggleLeftToolbar}
+                    aria-label={t('nav.hideLeftToolbar')}
+                    aria-expanded={isLeftToolbarExpanded}
+                    sx={{
+                      width: 36,
+                      height: 22,
+                      minWidth: 36,
+                      p: 0,
+                      '@media (max-width: 1299px)': {
+                        display: 'none',
+                      },
+                      color: 'rgba(232, 243, 252, 0.3)',
+                      background: 'transparent',
+                      backgroundColor: 'transparent',
+                      border: 0,
+                      borderRadius: 0,
+                      boxShadow: 'none',
+                      '&:hover': {
+                        color: '#ffffff',
+                        background: 'transparent',
+                        backgroundColor: 'transparent',
+                        boxShadow: 'none',
+                      },
+                      '&:focus-visible': {
+                        outline: '2px solid #91d9f2',
+                        outlineOffset: 2,
+                      },
+                    }}
+                  >
+                    <KeyboardArrowLeftRoundedIcon sx={{ fontSize: 28 }} />
+                  </IconButton>
+                </Tooltip>
+              </Box>
+            </Box>
+            <Tooltip title={t('nav.showLeftToolbar')} placement="right" arrow>
+              <IconButton
+                disableRipple
+                size="small"
+                onClick={handleToggleLeftToolbar}
+                aria-label={t('nav.showLeftToolbar')}
+                aria-expanded={isLeftToolbarExpanded}
                 sx={{
-                  position: 'relative',
+                  position: 'absolute',
+                  top: 0,
+                  left: 16,
                   width: 36,
                   height: 34,
-                  overflow: 'hidden',
-                  borderRadius: '4px',
-                  flexShrink: 0,
-                  transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
-                  '&:hover, &:has(.sidebar-action-button:focus-visible), &:has(.sidebar-action-button[aria-expanded="true"])': {
-                    width: 'var(--sidebar-action-expanded-width, 204px)',
+                  minWidth: 36,
+                  p: 0,
+                  '@media (max-width: 1299px)': {
+                    display: 'none',
                   },
-                  '& .sidebar-action-label': {
-                    display: 'inline-block',
-                    maxWidth: 0,
-                    opacity: 0,
-                    overflow: 'hidden',
-                    whiteSpace: 'nowrap',
-                    marginLeft: 0,
-                    transition: 'max-width 220ms ease, opacity 160ms ease, margin-left 180ms ease',
+                  color: 'rgba(232, 243, 252, 0.3)',
+                  background: 'transparent',
+                  backgroundColor: 'transparent',
+                  border: 0,
+                  borderRadius: 0,
+                  boxShadow: 'none',
+                  opacity: isLeftToolbarExpanded ? 0 : 1,
+                  visibility: isLeftToolbarExpanded ? 'hidden' : 'visible',
+                  pointerEvents: isLeftToolbarExpanded ? 'none' : 'auto',
+                  transition: isLeftToolbarExpanded
+                    ? 'opacity 120ms ease, visibility 0s linear 0s'
+                    : 'opacity 160ms ease 420ms, visibility 0s linear 420ms',
+                  '&:hover': {
+                    color: '#ffffff',
+                    background: 'transparent',
+                    backgroundColor: 'transparent',
+                    boxShadow: 'none',
                   },
-                  '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label, &:has(.sidebar-action-button[aria-expanded="true"]) .sidebar-action-label': {
-                    maxWidth: 320,
-                    opacity: 1,
-                    marginLeft: '8px',
+                  '&:focus-visible': {
+                    outline: '2px solid #91d9f2',
+                    outlineOffset: 2,
+                  },
+                  '@media (prefers-reduced-motion: reduce)': {
+                    transition: 'none',
                   },
                 }}
               >
-                <Box
-                  component="span"
-                  ref={backgroundAnimationMeasurementRef}
-                  aria-hidden="true"
-                  sx={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    display: 'inline-block',
-                    visibility: 'hidden',
-                    pointerEvents: 'none',
-                    whiteSpace: 'nowrap',
-                    typography: 'button',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  {backgroundAnimationLabel}
-                </Box>
-                <Box
-                  component="span"
-                  ref={backgroundAnimationReferenceRef}
-                  aria-hidden="true"
-                  sx={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    display: 'inline-block',
-                    visibility: 'hidden',
-                    pointerEvents: 'none',
-                    whiteSpace: 'nowrap',
-                    typography: 'button',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  {backgroundAnimationSettings.enabled
-                    ? translations.en.background.disable
-                    : translations.en.background.enable}
-                </Box>
-                <Button
-                  className="sidebar-action-button"
-                  size="small"
-                  variant="outlined"
-                  startIcon={
-                    backgroundAnimationSettings.enabled ? (
-                      <VisibilityIcon />
-                    ) : (
-                      <VisibilityOffIcon />
-                    )
-                  }
-                  onClick={(event) => {
-                    const anchor = event.currentTarget;
-                    setBackgroundAnimationSettingsAnchorEl((currentAnchor) =>
-                      currentAnchor ? null : anchor,
-                    );
-                  }}
-                  aria-label={t('background.openSettings')}
-                  aria-haspopup="dialog"
-                  aria-expanded={Boolean(backgroundAnimationSettingsAnchorEl)}
-                  sx={{
-                    width: '100%',
-                    minWidth: 36,
-                    height: 34,
-                    px: 1,
-                    justifyContent: 'flex-start',
-                    whiteSpace: 'nowrap',
-                    borderColor: 'rgba(154, 190, 224, 0.72)',
-                    color: '#a9c8e8',
-                    backgroundColor: 'rgba(12, 34, 58, 0.2)',
-                    borderRadius: '4px',
-                    '&:hover': {
-                      borderColor: '#c0ddf8',
-                      backgroundColor: 'rgba(127, 180, 226, 0.12)',
-                    },
-                    '& .MuiButton-startIcon': {
-                      ml: 0,
-                      mr: 0,
-                      flexShrink: 0,
-                    },
-                  }}
-                >
-                  <Box component="span" className="sidebar-action-label">
-                    {backgroundAnimationLabel}
-                  </Box>
-                </Button>
-                <Popover
-                  open={Boolean(backgroundAnimationSettingsAnchorEl)}
-                  anchorEl={backgroundAnimationSettingsAnchorEl}
-                  onClose={() => setBackgroundAnimationSettingsAnchorEl(null)}
-                  anchorOrigin={{ vertical: 'center', horizontal: 'right' }}
-                  transformOrigin={{ vertical: 'center', horizontal: 'left' }}
-                >
-                  <Box
-                    role="dialog"
-                    aria-label={t('background.settings')}
-                    sx={{
-                      width: 288,
-                      maxWidth: 'calc(100vw - 32px)',
-                      p: 2,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 1.5,
-                    }}
-                  >
-                    <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                      {t('background.title')}
-                    </Typography>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={
-                        backgroundAnimationSettings.enabled ? (
-                          <VisibilityOffIcon />
-                        ) : (
-                          <VisibilityIcon />
-                        )
-                      }
-                      onClick={() =>
-                        onBackgroundAnimationSettingsChange({
-                          enabled: !backgroundAnimationSettings.enabled,
-                        })
-                      }
-                      fullWidth
-                      sx={{ justifyContent: 'flex-start' }}
-                    >
-                      {backgroundAnimationSettings.enabled
-                        ? t('background.disable')
-                        : t('background.enable')}
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      startIcon={
-                        backgroundAnimationSettings.paused ? (
-                          <PlayCircleOutlineOutlinedIcon />
-                        ) : (
-                          <PauseCircleOutlineOutlinedIcon />
-                        )
-                      }
-                      onClick={() =>
-                        onBackgroundAnimationSettingsChange({
-                          paused: !backgroundAnimationSettings.paused,
-                        })
-                      }
-                      disabled={!backgroundAnimationSettings.enabled}
-                      fullWidth
-                      sx={{ justifyContent: 'flex-start' }}
-                    >
-                      {backgroundAnimationSettings.paused
-                        ? t('background.resume')
-                        : t('background.pause')}
-                    </Button>
-                    <Box sx={{ px: 0.5, pt: 0.5 }}>
-                      <Box
-                        sx={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          mb: 0.5,
-                        }}
-                      >
-                        <Typography variant="body2">{t('background.opacity')}</Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {backgroundAnimationSettings.opacity}%
-                        </Typography>
-                      </Box>
-                      <Slider
-                        size="small"
-                        min={0}
-                        max={100}
-                        step={1}
-                        value={backgroundAnimationSettings.opacity}
-                        onChange={(_, value) =>
-                          onBackgroundAnimationSettingsChange({
-                            opacity: Array.isArray(value) ? (value[0] ?? backgroundAnimationSettings.opacity) : value,
-                          })
-                        }
-                        valueLabelDisplay="auto"
-                        valueLabelFormat={(value) => `${value}%`}
-                        aria-label={t('background.opacityAria')}
-                      />
-                    </Box>
-                    <Button
-                      size="small"
-                      color="inherit"
-                      variant="text"
-                      startIcon={<RestartAltIcon />}
-                      onClick={onResetBackgroundAnimationSettings}
-                      fullWidth
-                      sx={{ justifyContent: 'flex-start' }}
-                    >
-                      {t('background.reset')}
-                    </Button>
-                  </Box>
-                </Popover>
-              </Box>
-            </Box>
+                <KeyboardArrowRightRoundedIcon sx={{ fontSize: 28 }} />
+              </IconButton>
+            </Tooltip>
           </Box>
 
           {/* Bottom of left sidebar */}
-          <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1, px: 2 }}>
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'flex-end',
+              gap: 1,
+              px: 2,
+              '@media (max-width: 1299px)': {
+                position: 'fixed',
+                left: 12,
+                bottom: `calc(${inputAreaHeight}px + 38px + env(safe-area-inset-bottom, 0px))`,
+                width: 'min(360px, calc(100vw - 24px))',
+                boxSizing: 'border-box',
+                display: isMobileModelsVisible ? 'flex' : 'none',
+                alignItems: 'flex-end',
+                padding: 0,
+                border: 0,
+                borderRadius: 0,
+                background: 'transparent',
+                backdropFilter: 'none',
+                pointerEvents: 'auto',
+                zIndex: 1,
+              },
+            }}
+          >
             <Box
               sx={{
                 display: 'flex',
@@ -3335,6 +3650,9 @@ function ChatPage({
               width: '100%',
               position: 'relative',
               zIndex: 1,
+              '@media (max-width: 1299px)': {
+                zIndex: (theme) => theme.zIndex.appBar + 2,
+              },
               pointerEvents: 'none',
             }}
           >
@@ -3455,107 +3773,125 @@ function ChatPage({
             />
           </Box>
 
-          {/* Privacy note remains below the input and outside the feed. */}
+          {/* Privacy notices remain below the input and are session-only dismissible. */}
           <Box
             sx={{
               gridRow: 3,
               gridColumn: '1 / -1',
               display: 'flex',
               width: '100%',
+              minHeight: 24,
+              boxSizing: 'border-box',
               position: 'relative',
               zIndex: 1,
             }}
           >
-            <Box
-              sx={{
-                flex: '1 0 0%',
-                display: 'flex',
-                justifyContent: 'center',
-                minWidth: 0,
-                '@media (min-width: 1300px)': {
-                  flex: '1 0 900px',
-                  minWidth: 900,
-                },
-              }}
-            >
-              <Box
-                sx={{
-                  width: '100%',
-                  minWidth: 0,
-                  px: 3,
-                  mt: 0.75,
-                  boxSizing: 'border-box',
-                }}
-              >
+            {isPrivacyNoticeVisible ? (
+              <>
                 <Box
                   sx={{
+                    flex: '1 0 0%',
                     display: 'flex',
-                    alignItems: 'center',
                     justifyContent: 'center',
-                    flexWrap: 'wrap',
-                    columnGap: 1.25,
-                    rowGap: 0.5,
-                    width: '100%',
+                    minWidth: 0,
+                    '@media (min-width: 1300px)': {
+                      flex: '1 0 900px',
+                      minWidth: 900,
+                    },
                   }}
                 >
                   <Box
                     sx={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 0.5,
+                      width: '100%',
+                      minWidth: 0,
+                      px: 3,
+                      mt: { xs: '4px', sm: 0.75 },
+                      boxSizing: 'border-box',
                     }}
                   >
-                    <Tooltip
-                      title={
-                        t('privacy.information')
-                      }
-                      placement="top"
-                      arrow
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexWrap: 'wrap',
+                        columnGap: 1.25,
+                        rowGap: 0.5,
+                        width: '100%',
+                      }}
                     >
-                      <IconButton
-                        size="small"
-                        aria-label={t('privacy.ariaLabel')}
+                      <Box
                         sx={{
-                          width: 16,
-                          height: 16,
-                          minWidth: 16,
-                          p: 0,
-                          color: 'text.secondary',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 0.5,
                         }}
                       >
-                        <InfoOutlinedIcon sx={{ fontSize: '0.8rem' }} />
-                      </IconButton>
-                    </Tooltip>
-                    <Typography
-                      component="span"
-                      sx={{ fontSize: '0.65rem', color: 'text.secondary' }}
-                    >
-                      {t('privacy.dataStored')}
-                    </Typography>
+                        <Tooltip title={t('privacy.information')} placement="top" arrow>
+                          <IconButton
+                            size="small"
+                            aria-label={t('privacy.ariaLabel')}
+                            sx={{
+                              width: 16,
+                              height: 16,
+                              minWidth: 16,
+                              p: 0,
+                              color: 'text.secondary',
+                            }}
+                          >
+                            <InfoOutlinedIcon sx={{ fontSize: '0.8rem' }} />
+                          </IconButton>
+                        </Tooltip>
+                        <Typography
+                          component="span"
+                          sx={{ fontSize: '0.65rem', color: 'text.secondary' }}
+                        >
+                          {t('privacy.dataStored')}
+                        </Typography>
+                      </Box>
+                      <Typography variant="caption" sx={{ opacity: 0.5 }}>
+                        ·
+                      </Typography>
+                      <Typography
+                        component="span"
+                        sx={{ fontSize: '0.65rem', color: 'text.secondary' }}
+                      >
+                        {t('privacy.aiWarning')}
+                      </Typography>
+                      <Tooltip title={t('privacy.dismiss')} placement="top" arrow>
+                        <IconButton
+                          size="small"
+                          onClick={() => setIsPrivacyNoticeVisible(false)}
+                          aria-label={t('privacy.dismiss')}
+                          sx={{
+                            width: 18,
+                            height: 18,
+                            minWidth: 18,
+                            p: 0,
+                            ml: 0.25,
+                            color: 'text.secondary',
+                            '&:hover': { color: 'text.primary' },
+                          }}
+                        >
+                          <CloseOutlinedIcon sx={{ fontSize: '0.9rem' }} />
+                        </IconButton>
+                      </Tooltip>
+                    </Box>
                   </Box>
-                  <Typography variant="caption" sx={{ opacity: 0.5 }}>
-                    ·
-                  </Typography>
-                  <Typography
-                    component="span"
-                    sx={{ fontSize: '0.65rem', color: 'text.secondary' }}
-                  >
-                    {t('privacy.aiWarning')}
-                  </Typography>
                 </Box>
-              </Box>
-            </Box>
-            <Box
-              sx={{
-                flex: '0 0 clamp(200px, calc(50vw - 450px), 320px)',
-                minWidth: 200,
-                maxWidth: 320,
-                display: 'none',
-                '@media (min-width: 1300px)': {
-                  display: 'block',
-                },
-              }}
-            />
+                <Box
+                  sx={{
+                    flex: '0 0 clamp(200px, calc(50vw - 450px), 320px)',
+                    minWidth: 200,
+                    maxWidth: 320,
+                    display: 'none',
+                    '@media (min-width: 1300px)': {
+                      display: 'block',
+                    },
+                  }}
+                />
+              </>
+            ) : null}
           </Box>
         </Box>
       </Box>

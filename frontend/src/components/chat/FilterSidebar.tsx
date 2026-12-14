@@ -1,12 +1,9 @@
 // frontend/src/components/chat/FilterSidebar.tsx
 //
-// Left-hand filter panel for the chat feed. The panel is an INLINE
-// flex sidebar: it participates in the same visual layer as the chat
-// (no overlay, no backdrop, no portal) and pushes the feed to the
-// right by its own width while open. The chat remains fully
-// interactive while the panel is open, so the user can keep reading,
-// copying, streaming or interacting with any control without being
-// forced to close the filters first.
+// Left-hand filter panel for the chat feed. On desktop, the panel is an
+// inline flex sidebar and preserves the existing layout-shift animation.
+// On smaller screens, it becomes a fixed overlay with a dimmed backdrop,
+// so opening filters never changes the chat feed width or position.
 //
 // The panel owns no application state and does not touch messages,
 // sessionStorage or the API conversation. Filters are applied by
@@ -16,20 +13,16 @@
 // The panel is closed automatically when a new stream starts so that
 // an in-flight response is never hidden by a stale filter.
 //
-// Animation contract:
-//   - The OUTER Box owns the animated width (open ? panelWidth : 0).
-//     Animating the outer width shifts the surrounding flex layout
-//     smoothly and reversibly.
-//   - The INNER Box owns a FIXED width so the panel content does not
-//     reflow while the outer width animates; the outer Box clips any
-//     overflow.
-//   - Both boxes share the same breakpoint map so the closed -> open
-//     transition lands exactly on the visible panel width.
-//   - The visible panel is 300px wide on sm+ and scales down on narrow
-//     viewports without exceeding the available screen width.
-//   - visibility follows `open` without a transition: while collapsed
-//     the panel is removed from the tab order and from assistive
-//     technologies, which keeps keyboard navigation clean.
+// Responsive display contract:
+//   - At 1300px and wider, the OUTER Box owns the animated width and
+//     continues to shift the surrounding flex layout as before.
+//   - Below 1300px, the OUTER Box is fixed to the viewport and does not
+//     participate in document flow. A separate backdrop dims the page.
+//   - The INNER Box keeps a fixed width and becomes the overlay surface
+//     on smaller screens. Its content and all filter controls are shared
+//     across both layouts; only positioning changes at the breakpoint.
+//   - visibility follows `open` without a transition so closed controls
+//     stay out of keyboard navigation and the accessibility tree.
 //
 // Controls:
 //   - Feedback radio group (any / liked / disliked / unrated)
@@ -67,7 +60,7 @@
 // relevant metric), with a floor of 1000 so an empty or tiny session
 // still yields a usable slider.
 
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
   Box,
   Button,
@@ -188,6 +181,22 @@ function FilterSidebar({
   latencyMarks,
 }: FilterSidebarProps) {
   const { t } = useLanguage();
+
+  useEffect(() => {
+    if (!open) {
+      return undefined;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
   const handleFeedbackChange = (value: FeedbackFilter): void => {
     onChange({ ...filters, feedback: value });
   };
@@ -255,17 +264,29 @@ function FilterSidebar({
   return (
     <Box
       sx={{
-        // Animated shell: the width drives the layout shift of the
-        // sibling feed. overflow: hidden clips the inner content so
-        // the panel appears to slide in from the left edge.
-        width: open ? SIDEBAR_WIDTH_SX : 0,
+        // Small screens: use a fixed viewport layer that never
+        // participates in the chat feed's flex layout.
+        // Desktop: restore the original animated inline sidebar.
+        width: '100vw',
+        position: 'fixed',
+        inset: 0,
+        // Keep the navigation bar above the mobile filter overlay.
+        zIndex: (theme) => theme.zIndex.appBar - 1,
         flexShrink: 0,
         boxSizing: 'border-box',
-        height: '100%',
-        overflow: 'hidden',
-        // Keep the collapsed panel out of the tab order and away from
-        // screen readers. This is intentionally NOT transitioned: the
-        // width animation alone handles the visual slide.
+        height: '100dvh',
+        overflow: 'visible',
+        '@media (min-width: 1300px)': {
+          width: open ? `${SIDEBAR_WIDTH}px` : 0,
+          position: 'relative',
+          inset: 'auto',
+          zIndex: 'auto',
+          height: '100%',
+          overflow: 'hidden',
+        },
+        pointerEvents: open ? 'auto' : 'none',
+        // Keep the closed panel out of keyboard navigation and the
+        // accessibility tree without animating visibility.
         visibility: open ? 'visible' : 'hidden',
         transition: (theme) =>
           theme.transitions.create('width', {
@@ -276,15 +297,47 @@ function FilterSidebar({
       aria-hidden={!open}
     >
       <Box
+        component="button"
+        type="button"
+        onClick={onClose}
+        aria-label={t('filters.close')}
         sx={{
-          // Fixed-width inner panel. Must mirror the outer open width
-          // so the closed -> open transition lands exactly on the
-          // visible panel. The flex column layout is what Drawer used
-          // to provide.
+          display: 'block',
+          '@media (min-width: 1300px)': {
+            display: 'none',
+          },
+          position: 'absolute',
+          inset: 0,
+          zIndex: 0,
+          width: '100%',
+          height: '100%',
+          m: 0,
+          p: 0,
+          border: 0,
+          appearance: 'none',
+          cursor: 'default',
+          bgcolor: 'rgba(0, 0, 0, 0.58)',
+          opacity: open ? 1 : 0,
+          visibility: open ? 'visible' : 'hidden',
+          transition: (theme) =>
+            theme.transitions.create(['opacity', 'visibility'], {
+              duration: theme.transitions.duration.shorter,
+            }),
+        }}
+      />
+      <Box
+        sx={{
+          // The same fixed-width panel is used in both layouts. It is
+          // positioned over the backdrop on small screens and remains
+          // in normal flex flow on desktop.
+          position: 'absolute',
+          top: 'var(--global-nav-bar-height, 38px)',
+          left: 0,
+          zIndex: 1,
           width: SIDEBAR_WIDTH_SX,
           maxWidth: '100%',
           minWidth: 0,
-          height: '100%',
+          height: 'calc(100dvh - var(--global-nav-bar-height, 38px))',
           boxSizing: 'border-box',
           overflow: 'hidden',
           display: 'flex',
@@ -295,7 +348,15 @@ function FilterSidebar({
           backgroundImage:
             'linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.02) 100%)',
           ...glassBackdropSx,
-          boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+          boxShadow:
+            '0 12px 40px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+          '@media (min-width: 1300px)': {
+            position: 'relative',
+            top: 'auto',
+            left: 'auto',
+            height: '100%',
+            boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+          },
         }}
       >
         <Box

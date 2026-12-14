@@ -57,7 +57,8 @@
 // v0.18.17: User-message action buttons use compact 20px targets with
 // 14px icons. Plan responses expose the per-message diagram action.
 //   - Assistant action groups stay hidden until the answer area (including
-//     a small surrounding hit area) is hovered or receives keyboard focus.
+//     a small surrounding hit area) is hovered or receives keyboard focus
+//     on desktop; narrow screens expose the compact action menu directly.
 //     Session metrics remain visible independently of those action groups.
 //
 // Assistant width ownership:
@@ -363,7 +364,7 @@ export const MessageSideContent = memo(function MessageSideContent({
             ...planAlignmentSx,
           }
         : {
-            width: '80%',
+            width: { xs: '100%', sm: '80%' },
             mx: 'auto',
             textAlign: 'left',
           }
@@ -447,6 +448,12 @@ export const MessageSideContent = memo(function MessageSideContent({
                     pointerEvents: 'auto',
                   },
                   '@media (hover: none)': {
+                    '& .assistant-action-buttons': {
+                      opacity: 1,
+                      pointerEvents: 'auto',
+                    },
+                  },
+                  '@media (max-width:599.95px)': {
                     '& .assistant-action-buttons': {
                       opacity: 1,
                       pointerEvents: 'auto',

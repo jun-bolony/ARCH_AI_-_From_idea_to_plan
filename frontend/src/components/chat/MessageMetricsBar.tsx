@@ -27,14 +27,12 @@
 // button clears the rating (onFeedback(undefined)), matching the
 // toggle behavior of the original implementation.
 //
-// Layout update (markers 1 & 2):
-//   - Thumbs up / down are grouped on the left.
-//   - Metrics (latency + tokens) are centered.
-//   - Action buttons (copy, diagram, regenerate, export, delete) are grouped
-//     on the right. The rating and utility button groups can be revealed
-//     independently of the always-visible center metrics.
-//   - All action buttons share the same size and color as the
-//     regenerate button.
+// Layout update:
+//   - Thumbs up / down are grouped in the left grid column.
+//   - Metrics stay in a dedicated center column on every screen size.
+//   - Desktop action buttons remain grouped on the right.
+//   - On narrow screens, utility actions move into a MoreVert menu.
+//   - Existing action callbacks and disabled states are preserved.
 //
 // v0.17.0:
 //   - Action buttons color changed to 'inherit' to match inactive
@@ -45,11 +43,21 @@
 //   - A plan-only architecture diagram action is available between Copy
 //     and Regenerate.
 
-import { Box, IconButton, Tooltip, Typography } from '@mui/material';
+import { useState } from 'react';
+import {
+  Box,
+  IconButton,
+  ListItemIcon,
+  Menu,
+  MenuItem,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
+import MoreVertIcon from '@mui/icons-material/MoreVert';
 import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined';
 import ThumbDownOutlinedIcon from '@mui/icons-material/ThumbDownOutlined';
 import ThumbUpOutlinedIcon from '@mui/icons-material/ThumbUpOutlined';
@@ -59,8 +67,35 @@ import { useLanguage } from '../../context/LanguageContext';
 
 const compactIconButtonSx = {
   p: '3px',
+  flexShrink: 0,
   '& .MuiSvgIcon-root': {
     fontSize: '20px',
+  },
+};
+
+const actionMenuPaperSx = {
+  mt: 0.5,
+  minWidth: 216,
+  color: '#f5f8fc',
+  border: '1px solid rgba(151, 190, 226, 0.24)',
+  borderRadius: '12px',
+  background: 'rgba(7, 30, 54, 0.94)',
+  backdropFilter: 'blur(18px)',
+  boxShadow: '0 12px 30px rgba(0, 10, 26, 0.28)',
+  '& .MuiMenuItem-root': {
+    gap: 1,
+    minHeight: 38,
+    color: '#edf5fc',
+  },
+  '& .MuiMenuItem-root:hover': {
+    backgroundColor: 'rgba(142, 189, 231, 0.14)',
+  },
+  '& .MuiMenuItem-root.Mui-disabled': {
+    opacity: 0.45,
+  },
+  '& .MuiListItemIcon-root': {
+    minWidth: 28,
+    color: 'inherit',
   },
 };
 
@@ -94,6 +129,10 @@ export default function MessageMetricsBar({
   onDelete,
 }: MessageMetricsBarProps) {
   const { t } = useLanguage();
+  const [actionsAnchorEl, setActionsAnchorEl] = useState<HTMLElement | null>(
+    null,
+  );
+
   // Clicking an active button clears the rating. Otherwise it sets the
   // corresponding state.
   const handleLike = (): void => {
@@ -104,18 +143,28 @@ export default function MessageMetricsBar({
     onFeedback(feedback === 'dismissed' ? undefined : 'dismissed');
   };
 
+  const handleMenuAction = (action?: () => void): void => {
+    setActionsAnchorEl(null);
+    action?.();
+  };
+
   const regenerateDisabled = canRegenerate === false;
+  const hasUtilityActions = Boolean(
+    onCopy || onOpenDiagram || onRegenerate || onExport || onDelete,
+  );
 
   return (
     <Box
       sx={{
-        display: 'flex',
+        display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
         alignItems: 'center',
         mt: 0.5,
         px: 1,
         width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         color: 'text.secondary',
-        flexWrap: 'wrap',
       }}
     >
       {/* Left side: Rating buttons */}
@@ -124,9 +173,9 @@ export default function MessageMetricsBar({
         sx={{
           display: 'flex',
           alignItems: 'center',
-          flex: 1,
+          justifySelf: 'start',
+          minWidth: 0,
           gap: 0.5,
-          minWidth: 'max-content',
         }}
       >
         <Tooltip title={t('metrics.helpful')}>
@@ -163,9 +212,11 @@ export default function MessageMetricsBar({
         sx={{
           display: 'flex',
           alignItems: 'center',
-          gap: 1,
           justifyContent: 'center',
-          flex: '0 0 auto',
+          justifySelf: 'center',
+          gap: 1,
+          minWidth: 'max-content',
+          whiteSpace: 'nowrap',
         }}
       >
         <Typography variant="caption">
@@ -177,7 +228,10 @@ export default function MessageMetricsBar({
         </Typography>
 
         <Tooltip
-          title={t('metrics.promptCompletion', { prompt: metrics.promptTokens, completion: metrics.completionTokens })}
+          title={t('metrics.promptCompletion', {
+            prompt: metrics.promptTokens,
+            completion: metrics.completionTokens,
+          })}
         >
           <Typography variant="caption">
             {metrics.totalTokens.toLocaleString()} {t('metrics.tokens')}
@@ -185,95 +239,186 @@ export default function MessageMetricsBar({
         </Tooltip>
       </Box>
 
-      {/* Right side: Action buttons */}
+      {/* Right side: Desktop actions and the narrow-screen action menu */}
       <Box
         className="assistant-action-buttons"
         sx={{
           display: 'flex',
           alignItems: 'center',
-          flex: 1,
+          justifySelf: 'end',
           justifyContent: 'flex-end',
+          minWidth: 0,
           gap: 0.16,
-          minWidth: 'max-content',
         }}
       >
-        {onCopy ? (
-          <Tooltip title={t('metrics.copyAsMarkdown')}>
-            <IconButton
-              size="small"
-              onClick={onCopy}
-              aria-label={t('metrics.copyAsMarkdown')}
-              sx={{ ...compactIconButtonSx, color: 'inherit' }}
-            >
-              <ContentCopyOutlinedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        ) : null}
-
-        {onOpenDiagram ? (
-          <Tooltip title={t('nav.viewArchitectureDiagram')}>
-            <IconButton
-              size="small"
-              onClick={onOpenDiagram}
-              aria-label={t('nav.viewArchitectureDiagram')}
-              sx={{ ...compactIconButtonSx, color: 'inherit' }}
-            >
-              <AccountTreeOutlinedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        ) : null}
-
-        {onRegenerate ? (
-          <Tooltip
-            title={
-              regenerateDisabled
-                ? t('metrics.noMatchingRequest')
-                : t('metrics.regenerateResponse')
-            }
-          >
-            <span>
+        <Box
+          sx={{
+            display: { xs: 'none', sm: 'flex' },
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            gap: 0.16,
+            minWidth: 0,
+            flexWrap: 'nowrap',
+          }}
+        >
+          {onCopy ? (
+            <Tooltip title={t('metrics.copyAsMarkdown')}>
               <IconButton
                 size="small"
-                onClick={onRegenerate}
-                disabled={regenerateDisabled}
-                aria-label={
-                  regenerateDisabled
-                    ? t('metrics.regenerateDisabled')
-                    : t('metrics.regenerateResponse')
-                }
+                onClick={onCopy}
+                aria-label={t('metrics.copyAsMarkdown')}
                 sx={{ ...compactIconButtonSx, color: 'inherit' }}
               >
-                <RefreshOutlinedIcon fontSize="small" />
+                <ContentCopyOutlinedIcon fontSize="small" />
               </IconButton>
-            </span>
-          </Tooltip>
-        ) : null}
+            </Tooltip>
+          ) : null}
 
-        {onExport ? (
-          <Tooltip title={t('metrics.exportThisMessage')}>
+          {onOpenDiagram ? (
+            <Tooltip title={t('nav.viewArchitectureDiagram')}>
+              <IconButton
+                size="small"
+                onClick={onOpenDiagram}
+                aria-label={t('nav.viewArchitectureDiagram')}
+                sx={{ ...compactIconButtonSx, color: 'inherit' }}
+              >
+                <AccountTreeOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          ) : null}
+
+          {onRegenerate ? (
+            <Tooltip
+              title={
+                regenerateDisabled
+                  ? t('metrics.noMatchingRequest')
+                  : t('metrics.regenerateResponse')
+              }
+            >
+              <span>
+                <IconButton
+                  size="small"
+                  onClick={onRegenerate}
+                  disabled={regenerateDisabled}
+                  aria-label={
+                    regenerateDisabled
+                      ? t('metrics.regenerateDisabled')
+                      : t('metrics.regenerateResponse')
+                  }
+                  sx={{ ...compactIconButtonSx, color: 'inherit' }}
+                >
+                  <RefreshOutlinedIcon fontSize="small" />
+                </IconButton>
+              </span>
+            </Tooltip>
+          ) : null}
+
+          {onExport ? (
+            <Tooltip title={t('metrics.exportThisMessage')}>
+              <IconButton
+                size="small"
+                onClick={onExport}
+                aria-label={t('metrics.exportThisMessage')}
+                sx={{ ...compactIconButtonSx, color: 'inherit' }}
+              >
+                <DownloadOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          ) : null}
+
+          {onDelete ? (
+            <Tooltip title={t('chat.deleteMessage')}>
+              <IconButton
+                size="small"
+                onClick={onDelete}
+                aria-label={t('chat.deleteMessage')}
+                sx={{ ...compactIconButtonSx, color: 'inherit' }}
+              >
+                <DeleteOutlinedIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          ) : null}
+        </Box>
+
+        {hasUtilityActions ? (
+          <Tooltip title={t('metrics.moreActions')}>
             <IconButton
               size="small"
-              onClick={onExport}
-              aria-label={t('metrics.exportThisMessage')}
-              sx={{ ...compactIconButtonSx, color: 'inherit' }}
+              aria-label={t('metrics.moreActions')}
+              aria-haspopup="menu"
+              aria-expanded={Boolean(actionsAnchorEl)}
+              onClick={(event) => setActionsAnchorEl(event.currentTarget)}
+              sx={{
+                ...compactIconButtonSx,
+                color: 'inherit',
+                display: { xs: 'inline-flex', sm: 'none' },
+              }}
             >
-              <DownloadOutlinedIcon fontSize="small" />
+              <MoreVertIcon fontSize="small" />
             </IconButton>
           </Tooltip>
         ) : null}
 
-        {onDelete ? (
-          <Tooltip title={t('chat.deleteMessage')}>
-            <IconButton
-              size="small"
-              onClick={onDelete}
-              aria-label={t('chat.deleteMessage')}
-              sx={{ ...compactIconButtonSx, color: 'inherit' }}
+        <Menu
+          anchorEl={actionsAnchorEl}
+          open={Boolean(actionsAnchorEl)}
+          onClose={() => setActionsAnchorEl(null)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+          slotProps={{
+            paper: {
+              sx: actionMenuPaperSx,
+            },
+          }}
+        >
+          {onCopy ? (
+            <MenuItem onClick={() => handleMenuAction(onCopy)}>
+              <ListItemIcon>
+                <ContentCopyOutlinedIcon fontSize="small" />
+              </ListItemIcon>
+              {t('metrics.copyAsMarkdown')}
+            </MenuItem>
+          ) : null}
+
+          {onOpenDiagram ? (
+            <MenuItem onClick={() => handleMenuAction(onOpenDiagram)}>
+              <ListItemIcon>
+                <AccountTreeOutlinedIcon fontSize="small" />
+              </ListItemIcon>
+              {t('nav.viewArchitectureDiagram')}
+            </MenuItem>
+          ) : null}
+
+          {onRegenerate ? (
+            <MenuItem
+              disabled={regenerateDisabled}
+              onClick={() => handleMenuAction(onRegenerate)}
             >
-              <DeleteOutlinedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        ) : null}
+              <ListItemIcon>
+                <RefreshOutlinedIcon fontSize="small" />
+              </ListItemIcon>
+              {t('metrics.regenerateResponse')}
+            </MenuItem>
+          ) : null}
+
+          {onExport ? (
+            <MenuItem onClick={() => handleMenuAction(onExport)}>
+              <ListItemIcon>
+                <DownloadOutlinedIcon fontSize="small" />
+              </ListItemIcon>
+              {t('metrics.exportThisMessage')}
+            </MenuItem>
+          ) : null}
+
+          {onDelete ? (
+            <MenuItem onClick={() => handleMenuAction(onDelete)}>
+              <ListItemIcon>
+                <DeleteOutlinedIcon fontSize="small" />
+              </ListItemIcon>
+              {t('chat.deleteMessage')}
+            </MenuItem>
+          ) : null}
+        </Menu>
       </Box>
     </Box>
   );
