@@ -133,7 +133,7 @@ export function buildNavAnchors(
         kind: 'request',
         messageId: userMessage.id,
         turnId,
-        label: label.length > 0 ? label : 'Empty request',
+        label,
       });
       continue;
     }
@@ -150,7 +150,7 @@ export function buildNavAnchors(
         kind: 'orphanedAnswer',
         messageId: first.id,
         turnId,
-        label: `Orphaned answer #${orphanCounter}`,
+        label: '',
         orphanIndex: orphanCounter,
       });
     }

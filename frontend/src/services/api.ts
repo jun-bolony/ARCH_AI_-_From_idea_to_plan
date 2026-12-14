@@ -4,6 +4,7 @@
 
 import type { ChatApiMessage, ChatRequest, TokenUsage } from '../types/chat';
 import { formatErrorMessage } from '../utils/errorMessages';
+import type { TranslateFunction } from '../context/LanguageContext';
 
 const RAW_BASE_URL: string = import.meta.env.VITE_API_URL || '';
 const BASE_URL: string = RAW_BASE_URL.replace(/\/+$/, '');
@@ -32,6 +33,7 @@ export interface StreamChatOptions {
   onDone?: () => void;
   onError?: (message: string) => void;
   signal?: AbortSignal;
+  t?: TranslateFunction;
 }
 
 // Returns true when the given error is the expected side effect of an
@@ -134,8 +136,9 @@ function mapHttpStatusToCode(status: number): string {
 //   data: {"error":"...","code":"RATE_LIMITED","retryAfterSec":N}\n\n
 // Stream termination marker: data: [DONE]\n\n
 export async function streamChat(options: StreamChatOptions): Promise<void> {
-  const { messages, model, onChunk, onUsage, onQuota, onDone, onError, signal } =
+  const { messages, model, onChunk, onUsage, onQuota, onDone, onError, signal, t } =
     options;
+  const translate: TranslateFunction = t ?? ((key) => key);
 
   // The caller already aborted before we even started; do nothing.
   if (signal?.aborted) {
@@ -162,14 +165,14 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
     if (isAbortError(err)) {
       return;
     }
-    const rawMessage = err instanceof Error ? err.message : 'Network error';
+    const rawMessage = err instanceof Error ? err.message : translate('errors.network');
     const message = formatErrorMessage({
       code: 'NETWORK_ERROR',
       rawMessage,
-    });
+    }, translate);
     console.error(`[Chat] NETWORK_ERROR: ${rawMessage}`);
     onError?.(message);
-    throw err;
+    throw new Error(message, { cause: err });
   }
 
   if (!response.ok) {
@@ -198,14 +201,14 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
       // Response body is not JSON; keep the defaults.
     }
 
-    const message = formatErrorMessage({ code, rawMessage, retryAfterSec });
+    const message = formatErrorMessage({ code, rawMessage, retryAfterSec }, translate);
     console.error(`[Chat] ${code}: ${rawMessage}`);
     onError?.(message);
     throw new Error(message);
   }
 
   if (!response.body) {
-    const message = 'Response body is empty';
+    const message = translate('errors.emptyResponseBody');
     onError?.(message);
     throw new Error(message);
   }
@@ -269,7 +272,7 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
               code,
               rawMessage: parsed.error,
               retryAfterSec,
-            });
+            }, translate);
             console.error(`[Chat] ${code}: ${parsed.error}`);
             onError?.(message);
             return;
@@ -308,7 +311,9 @@ export async function streamChat(options: StreamChatOptions): Promise<void> {
       aborted = true;
       return;
     }
-    throw err;
+    const message = translate('errors.network');
+    onError?.(message);
+    throw new Error(message, { cause: err });
   } finally {
     reader.releaseLock();
   }

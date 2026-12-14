@@ -6,8 +6,8 @@
 // single boundary where "raw technical error" becomes "human-readable
 // text", so ChatPage and ErrorSnackbar stay presentation-only.
 //
-// When i18n lands (ROADMAP Stage 12), the returned strings naturally
-// become translation keys (t('errors.RATE_LIMITED', { sec })).
+// Classified errors are translated at the UI boundary through the
+// translator passed by the caller; unknown upstream messages stay intact.
 //
 // v0.13.1: MODEL_QUOTA_EXCEEDED was added as a distinct code for the
 // per-IP per-model exhaustion case. Before this, the per-model
@@ -23,35 +23,34 @@ export interface ParsedApiError {
   retryAfterSec?: number;
 }
 
-export function formatErrorMessage(err: ParsedApiError): string {
+export function formatErrorMessage(
+  err: ParsedApiError,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string {
   switch (err.code) {
     case 'RATE_LIMITED':
       return err.retryAfterSec !== undefined
-        ? `You're sending requests too fast. Try again in ${err.retryAfterSec}s.`
-        : `You're sending requests too fast. Please wait a moment.`;
+        ? t('errors.rateLimitedWithWait', { seconds: err.retryAfterSec })
+        : t('errors.rateLimited');
     case 'MODEL_QUOTA_EXCEEDED':
-      return `You have reached your daily request limit for this model. Pick another model or come back tomorrow.`;
+      return t('errors.modelQuotaExceeded');
     case 'QUOTA_EXCEEDED':
-      return `Daily quota for this model is exhausted. Try another model or come back tomorrow.`;
+      return t('errors.quotaExceeded');
     case 'INVALID_API_KEY':
-      return `Server configuration error. The API key is invalid - please contact the maintainer.`;
+      return t('errors.invalidApiKey');
     case 'MODEL_NOT_FOUND':
-      return `The selected model is no longer available. Please pick another from the list.`;
+      return t('errors.modelNotFound');
     case 'UPSTREAM_UNAVAILABLE':
-      return `The AI provider is temporarily unavailable. Please try again in a moment.`;
+      return t('errors.upstreamUnavailable');
     case 'INVALID_JSON':
-      return `The model produced an invalid response. Try again or switch to a larger model.`;
+      return t('errors.invalidJson');
     case 'BAD_REQUEST':
-      return `The request was rejected by the AI provider. Try shortening your prompt.`;
+      return t('errors.badRequest');
     case 'NETWORK_ERROR':
-      return `Cannot reach the server. Check your connection and try again.`;
+      return t('errors.network');
     case 'ABORTED':
-      // Never surfaced: AbortError is filtered before reaching the snackbar.
       return '';
     default:
-      // Unknown code: fall back to the raw upstream message (better than
-      // showing a totally generic text when we cannot classify), or to a
-      // short generic string if the backend did not send one.
-      return err.rawMessage || 'Something went wrong. Please try again.';
+      return err.rawMessage || t('errors.unexpected');
   }
 }

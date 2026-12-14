@@ -1,3 +1,4 @@
+// v0.18.23: match the privacy-note separator to the response-metrics divider.
 // Main chat page: message feed, model selector, input, streaming state,
 // error surface, session-wide search and expand/collapse controls.
 //
@@ -109,6 +110,10 @@
 //     visible without changing the compact icon-only state.
 //   - ChatInput receives the dark gradient and border without overriding
 //     its intrinsic height or internal TextField padding.
+// v0.18.22 (Privacy disclosure):
+//   - Replaced the privacy lock icon with an accessible information tooltip
+//     describing external AI-provider data handling.
+//   - Added an AI-response accuracy reminder beside the browser-storage note.
 //
 // Collapse-to-summary scroll (post-Stage 15 refinement):
 //   - When a card is collapsed while the Summary section is outside the
@@ -379,7 +384,6 @@ import {
 } from 'react';
 import type { Dispatch, ReactNode, SetStateAction, RefObject } from 'react';
 import {
-  Alert,
   Box,
   Button,
   Dialog,
@@ -406,7 +410,7 @@ import type { SelectChangeEvent } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CallSplitIcon from '@mui/icons-material/CallSplit';
 import DeleteOutlinedIcon from '@mui/icons-material/DeleteOutlined';
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
 import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import VisibilityIcon from '@mui/icons-material/Visibility';
@@ -433,10 +437,14 @@ import SearchMatchBar from '../components/chat/SearchMatchBar';
 import SystemPromptViewer from '../components/chat/SystemPromptViewer';
 import ErrorSnackbar from '../components/common/ErrorSnackbar';
 import SuccessSnackbar from '../components/common/SuccessSnackbar';
+import LanguageSwitcher from '../components/common/LanguageSwitcher';
+import { useLanguage } from '../context/LanguageContext';
 import { useScrolledUp } from '../hooks/useScrolledUp';
 import { useScrollSpy } from '../hooks/useScrollSpy';
 import { useQuotaStatus } from '../hooks/useQuotaStatus';
 import { useOpenRouterModels } from '../hooks/useOpenRouterModels';
+import { useExpandedLabelWidth } from '../hooks/useExpandedLabelWidth';
+import { translations } from '../translations';
 import { streamChat } from '../services/api';
 import type { QuotaPayload } from '../services/api';
 import type {
@@ -578,6 +586,7 @@ function ChatPage({
   onConfirmImport,
   onCancelImport,
 }: ChatPageProps) {
+  const { t } = useLanguage();
   const [selectedMermaidCode, setSelectedMermaidCode] = useState<string | null>(
     null,
   );
@@ -893,12 +902,12 @@ function ChatPage({
           : normalizeAssistantContentForHistory(message.content);
       const ok = await copyToClipboard(text);
       if (ok) {
-        setSuccessMessage('Copied to clipboard.');
+        setSuccessMessage(t('notifications.copied'));
       } else {
-        setErrorMessage('Failed to copy to clipboard.');
+        setErrorMessage(t('notifications.copyFailed'));
       }
     },
-    [messages, setSuccessMessage, setErrorMessage],
+    [messages, setSuccessMessage, setErrorMessage, t],
   );
 
   const handleToggleDiffMode = useCallback((pairId: string): void => {
@@ -967,9 +976,9 @@ function ChatPage({
 
   const handleExported = useCallback(
     (filename: string): void => {
-      setSuccessMessage(`Saved as "${filename}".`);
+      setSuccessMessage(t('notifications.savedAs', { filename }));
     },
-    [setSuccessMessage],
+    [setSuccessMessage, t],
   );
 
   const runStreamToMessage = useCallback(
@@ -990,6 +999,7 @@ function ChatPage({
           messages: conversation,
           model,
           signal,
+          t,
           onChunk: (chunk) => {
             setMessages((prev) =>
               prev.map((m) =>
@@ -1012,7 +1022,7 @@ function ChatPage({
         });
       } catch (err) {
         const message =
-          err instanceof Error ? err.message : 'Unexpected error';
+          err instanceof Error ? err.message : t('errors.unexpectedError');
         setErrorMessage(message);
       } finally {
         const latencyMs = Math.round(performance.now() - startTime);
@@ -1041,7 +1051,7 @@ function ChatPage({
         }
       }
     },
-    [applyStreamQuota, refreshQuota, setMessages, setErrorMessage],
+    [applyStreamQuota, refreshQuota, setMessages, setErrorMessage, t],
   );
 
   const handleSend = useCallback(
@@ -1235,6 +1245,46 @@ function ChatPage({
     planIds.every(
       (id) => expandedIds.has(id) || horizontalExpandedIds.has(id),
     );
+
+  const clearHistoryLabel = t('chat.clearHistory');
+  const expandCollapseLabel = allPlansExpanded
+    ? t('chat.collapseAll')
+    : t('chat.expandAll');
+  const backgroundAnimationLabel = backgroundAnimationSettings.enabled
+    ? t('background.disable')
+    : t('background.enable');
+  const {
+    containerRef: clearHistoryContainerRef,
+    measurementRef: clearHistoryMeasurementRef,
+    referenceRef: clearHistoryReferenceRef,
+  } = useExpandedLabelWidth(
+    clearHistoryLabel,
+    translations.en.chat.clearHistory,
+    164,
+  );
+  const {
+    containerRef: expandCollapseContainerRef,
+    measurementRef: expandCollapseMeasurementRef,
+    referenceRef: expandCollapseReferenceRef,
+  } = useExpandedLabelWidth(
+    expandCollapseLabel,
+    allPlansExpanded
+      ? translations.en.chat.collapseAll
+      : translations.en.chat.expandAll,
+    138,
+    planIds.length > 0,
+  );
+  const {
+    containerRef: backgroundAnimationContainerRef,
+    measurementRef: backgroundAnimationMeasurementRef,
+    referenceRef: backgroundAnimationReferenceRef,
+  } = useExpandedLabelWidth(
+    backgroundAnimationLabel,
+    backgroundAnimationSettings.enabled
+      ? translations.en.background.disable
+      : translations.en.background.enable,
+    204,
+  );
 
   const lastRowMessageIds = useMemo<Set<string>>(() => {
     if (renderedRows.length === 0) {
@@ -1657,12 +1707,18 @@ function ChatPage({
 
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
+    // Keep this DOM-to-state synchronization idempotent. The effect can run
+    // after layout changes caused by the search results themselves, so it
+    // must not publish fresh state snapshots when the values are unchanged.
     if (!container || !searchQuery.trim()) {
-      setTotalMatches(0);
-      setMatchCountByMessage(new Map());
-      setCurrentMatchIndex(0);
+      setTotalMatches((previous) => (previous === 0 ? previous : 0));
+      setMatchCountByMessage((previous) =>
+        previous.size === 0 ? previous : new Map<string, number>(),
+      );
+      setCurrentMatchIndex((previous) => (previous === 0 ? previous : 0));
       return;
     }
+
     const marks = container.querySelectorAll<HTMLElement>(
       'mark[data-search-match]',
     );
@@ -1673,11 +1729,25 @@ function ChatPage({
         byMessage.set(id, (byMessage.get(id) ?? 0) + 1);
       }
     });
-    setTotalMatches(marks.length);
-    setMatchCountByMessage(byMessage);
-    setCurrentMatchIndex((prev) =>
-      Math.min(prev, Math.max(0, marks.length - 1)),
+
+    setTotalMatches((previous) =>
+      previous === marks.length ? previous : marks.length,
     );
+    setMatchCountByMessage((previous) => {
+      if (previous.size !== byMessage.size) {
+        return byMessage;
+      }
+      for (const [messageId, count] of byMessage) {
+        if (previous.get(messageId) !== count) {
+          return byMessage;
+        }
+      }
+      return previous;
+    });
+    setCurrentMatchIndex((previous) => {
+      const next = Math.min(previous, Math.max(0, marks.length - 1));
+      return previous === next ? previous : next;
+    });
   }, [visibleRows, searchQuery]);
 
   useLayoutEffect(() => {
@@ -2241,7 +2311,7 @@ function ChatPage({
             <Divider
               sx={{ flex: 1, borderColor: 'rgba(190, 216, 239, 0.2)' }}
             />
-            Dynamic models
+            {t('chat.dynamicModels')}
             <Divider
               sx={{ flex: 1, borderColor: 'rgba(190, 216, 239, 0.2)' }}
             />
@@ -2354,6 +2424,17 @@ function ChatPage({
 
   return (
     <>
+      <Box
+        sx={{
+          position: 'fixed',
+          top: 'calc(var(--global-nav-bar-height, 38px) + 16px)',
+          right: 16,
+          zIndex: (theme) => theme.zIndex.appBar + 1,
+          display: 'flex',
+        }}
+      >
+        <LanguageSwitcher />
+      </Box>
       {navRailVisible ? (
         <Box
           sx={{
@@ -2452,13 +2533,17 @@ function ChatPage({
               }}
             >
               <Box
+                ref={clearHistoryContainerRef}
                 sx={{
+                  position: 'relative',
                   width: 36,
                   height: 34,
                   overflow: 'hidden',
                   borderRadius: '4px',
                   transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
-                  '&:hover, &:has(.sidebar-action-button:focus-visible)': { width: 164 },
+                  '&:hover, &:has(.sidebar-action-button:focus-visible)': {
+                    width: 'var(--sidebar-action-expanded-width, 164px)',
+                  },
                   '& .sidebar-action-label': {
                     display: 'inline-block',
                     maxWidth: 0,
@@ -2469,12 +2554,48 @@ function ChatPage({
                     transition: 'max-width 220ms ease, opacity 160ms ease, margin-left 180ms ease',
                   },
                   '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label': {
-                    maxWidth: 124,
+                    maxWidth: 320,
                     opacity: 1,
                     marginLeft: '6px',
                   },
                 }}
               >
+                <Box
+                  component="span"
+                  ref={clearHistoryMeasurementRef}
+                  aria-hidden="true"
+                  sx={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    display: 'inline-block',
+                    visibility: 'hidden',
+                    pointerEvents: 'none',
+                    whiteSpace: 'nowrap',
+                    typography: 'button',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {clearHistoryLabel}
+                </Box>
+                <Box
+                  component="span"
+                  ref={clearHistoryReferenceRef}
+                  aria-hidden="true"
+                  sx={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    display: 'inline-block',
+                    visibility: 'hidden',
+                    pointerEvents: 'none',
+                    whiteSpace: 'nowrap',
+                    typography: 'button',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {translations.en.chat.clearHistory}
+                </Box>
                 <Button
                   className="sidebar-action-button"
                   size="small"
@@ -2483,7 +2604,7 @@ function ChatPage({
                   startIcon={<DeleteOutlinedIcon />}
                   onClick={handleOpenClearDialog}
                   disabled={!canClearHistory}
-                  aria-label="Clear history"
+                  aria-label={t('chat.clearHistory')}
                   sx={{
                     width: '100%',
                     minWidth: 36,
@@ -2510,19 +2631,23 @@ function ChatPage({
                   }}
                 >
                   <Box component="span" className="sidebar-action-label">
-                    Clear history
+                    {clearHistoryLabel}
                   </Box>
                 </Button>
               </Box>
               {planIds.length > 0 ? (
                 <Box
+                  ref={expandCollapseContainerRef}
                   sx={{
+                    position: 'relative',
                     width: 36,
                     height: 34,
                     overflow: 'hidden',
                     borderRadius: '4px',
                     transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
-                    '&:hover, &:has(.sidebar-action-button:focus-visible)': { width: 138 },
+                    '&:hover, &:has(.sidebar-action-button:focus-visible)': {
+                      width: 'var(--sidebar-action-expanded-width, 138px)',
+                    },
                     '& .sidebar-action-label': {
                       display: 'inline-block',
                       maxWidth: 0,
@@ -2532,11 +2657,49 @@ function ChatPage({
                       transition: 'max-width 220ms ease, opacity 160ms ease',
                     },
                     '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label': {
-                      maxWidth: 100,
+                      maxWidth: 320,
                       opacity: 1,
                     },
                   }}
                 >
+                  <Box
+                    component="span"
+                    ref={expandCollapseMeasurementRef}
+                    aria-hidden="true"
+                    sx={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      display: 'inline-block',
+                      visibility: 'hidden',
+                      pointerEvents: 'none',
+                      whiteSpace: 'nowrap',
+                      typography: 'button',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    {expandCollapseLabel}
+                  </Box>
+                  <Box
+                    component="span"
+                    ref={expandCollapseReferenceRef}
+                    aria-hidden="true"
+                    sx={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      display: 'inline-block',
+                      visibility: 'hidden',
+                      pointerEvents: 'none',
+                      whiteSpace: 'nowrap',
+                      typography: 'button',
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    {allPlansExpanded
+                      ? translations.en.chat.collapseAll
+                      : translations.en.chat.expandAll}
+                  </Box>
                   <Button
                     className="sidebar-action-button"
                     size="small"
@@ -2546,7 +2709,7 @@ function ChatPage({
                     }
                     onClick={handleToggleAll}
                     disabled={isStreaming}
-                    aria-label={allPlansExpanded ? 'Collapse all' : 'Expand all'}
+                    aria-label={allPlansExpanded ? t('chat.collapseAll') : t('chat.expandAll')}
                     sx={{
                       width: '100%',
                       minWidth: 36,
@@ -2573,13 +2736,15 @@ function ChatPage({
                     }}
                   >
                     <Box component="span" className="sidebar-action-label">
-                      {allPlansExpanded ? 'Collapse all' : 'Expand all'}
+                      {expandCollapseLabel}
                     </Box>
                   </Button>
                 </Box>
               ) : null}
               <Box
+                ref={backgroundAnimationContainerRef}
                 sx={{
+                  position: 'relative',
                   width: 36,
                   height: 34,
                   overflow: 'hidden',
@@ -2587,7 +2752,7 @@ function ChatPage({
                   flexShrink: 0,
                   transition: 'width 260ms cubic-bezier(0.2, 0.8, 0.2, 1)',
                   '&:hover, &:has(.sidebar-action-button:focus-visible), &:has(.sidebar-action-button[aria-expanded="true"])': {
-                    width: 204,
+                    width: 'var(--sidebar-action-expanded-width, 204px)',
                   },
                   '& .sidebar-action-label': {
                     display: 'inline-block',
@@ -2599,12 +2764,50 @@ function ChatPage({
                     transition: 'max-width 220ms ease, opacity 160ms ease, margin-left 180ms ease',
                   },
                   '&:hover .sidebar-action-label, &:has(.sidebar-action-button:focus-visible) .sidebar-action-label, &:has(.sidebar-action-button[aria-expanded="true"]) .sidebar-action-label': {
-                    maxWidth: 160,
+                    maxWidth: 320,
                     opacity: 1,
                     marginLeft: '8px',
                   },
                 }}
               >
+                <Box
+                  component="span"
+                  ref={backgroundAnimationMeasurementRef}
+                  aria-hidden="true"
+                  sx={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    display: 'inline-block',
+                    visibility: 'hidden',
+                    pointerEvents: 'none',
+                    whiteSpace: 'nowrap',
+                    typography: 'button',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {backgroundAnimationLabel}
+                </Box>
+                <Box
+                  component="span"
+                  ref={backgroundAnimationReferenceRef}
+                  aria-hidden="true"
+                  sx={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    display: 'inline-block',
+                    visibility: 'hidden',
+                    pointerEvents: 'none',
+                    whiteSpace: 'nowrap',
+                    typography: 'button',
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {backgroundAnimationSettings.enabled
+                    ? translations.en.background.disable
+                    : translations.en.background.enable}
+                </Box>
                 <Button
                   className="sidebar-action-button"
                   size="small"
@@ -2622,7 +2825,7 @@ function ChatPage({
                       currentAnchor ? null : anchor,
                     );
                   }}
-                  aria-label="Open background animation settings"
+                  aria-label={t('background.openSettings')}
                   aria-haspopup="dialog"
                   aria-expanded={Boolean(backgroundAnimationSettingsAnchorEl)}
                   sx={{
@@ -2648,9 +2851,7 @@ function ChatPage({
                   }}
                 >
                   <Box component="span" className="sidebar-action-label">
-                    {backgroundAnimationSettings.enabled
-                      ? 'Disable animation'
-                      : 'Enable animation'}
+                    {backgroundAnimationLabel}
                   </Box>
                 </Button>
                 <Popover
@@ -2662,7 +2863,7 @@ function ChatPage({
                 >
                   <Box
                     role="dialog"
-                    aria-label="Background animation settings"
+                    aria-label={t('background.settings')}
                     sx={{
                       width: 288,
                       maxWidth: 'calc(100vw - 32px)',
@@ -2673,7 +2874,7 @@ function ChatPage({
                     }}
                   >
                     <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                      Background animation
+                      {t('background.title')}
                     </Typography>
                     <Button
                       size="small"
@@ -2694,8 +2895,8 @@ function ChatPage({
                       sx={{ justifyContent: 'flex-start' }}
                     >
                       {backgroundAnimationSettings.enabled
-                        ? 'Disable animation'
-                        : 'Enable animation'}
+                        ? t('background.disable')
+                        : t('background.enable')}
                     </Button>
                     <Button
                       size="small"
@@ -2717,8 +2918,8 @@ function ChatPage({
                       sx={{ justifyContent: 'flex-start' }}
                     >
                       {backgroundAnimationSettings.paused
-                        ? 'Resume animation'
-                        : 'Pause animation'}
+                        ? t('background.resume')
+                        : t('background.pause')}
                     </Button>
                     <Box sx={{ px: 0.5, pt: 0.5 }}>
                       <Box
@@ -2729,7 +2930,7 @@ function ChatPage({
                           mb: 0.5,
                         }}
                       >
-                        <Typography variant="body2">Opacity</Typography>
+                        <Typography variant="body2">{t('background.opacity')}</Typography>
                         <Typography variant="caption" color="text.secondary">
                           {backgroundAnimationSettings.opacity}%
                         </Typography>
@@ -2747,7 +2948,7 @@ function ChatPage({
                         }
                         valueLabelDisplay="auto"
                         valueLabelFormat={(value) => `${value}%`}
-                        aria-label="Background animation opacity"
+                        aria-label={t('background.opacityAria')}
                       />
                     </Box>
                     <Button
@@ -2759,7 +2960,7 @@ function ChatPage({
                       fullWidth
                       sx={{ justifyContent: 'flex-start' }}
                     >
-                      Reset settings
+                      {t('background.reset')}
                     </Button>
                   </Box>
                 </Popover>
@@ -2809,12 +3010,12 @@ function ChatPage({
                     </Box>
                   </Box>
                   <FormControl size="small" sx={modelSelectSurfaceSx}>
-                    <InputLabel id="compare-model-a-label">Model A</InputLabel>
+                    <InputLabel id="compare-model-a-label">{t('models.modelA')}</InputLabel>
                     <Select
                       labelId="compare-model-a-label"
                       id="compare-model-a-select"
                       value={compareModelA}
-                      label="Model A"
+                      label={t('models.modelA')}
                       onChange={(event) => setCompareModelA(event.target.value)}
                       disabled={isStreaming}
                       MenuProps={modelSelectMenuProps}
@@ -2827,12 +3028,12 @@ function ChatPage({
                     size="small"
                     sx={{ ...modelSelectSurfaceSx, mt: 1 }}
                   >
-                    <InputLabel id="compare-model-b-label">Model B</InputLabel>
+                    <InputLabel id="compare-model-b-label">{t('models.modelB')}</InputLabel>
                     <Select
                       labelId="compare-model-b-label"
                       id="compare-model-b-select"
                       value={compareModelB}
-                      label="Model B"
+                      label={t('models.modelB')}
                       onChange={(event) => setCompareModelB(event.target.value)}
                       disabled={isStreaming}
                       MenuProps={modelSelectMenuProps}
@@ -2859,12 +3060,12 @@ function ChatPage({
                     size="small"
                     sx={{ ...modelSelectSurfaceSx, mt: 1 }}
                   >
-                    <InputLabel id="model-select-label">Model</InputLabel>
+                    <InputLabel id="model-select-label">{t('models.model')}</InputLabel>
                     <Select
                       labelId="model-select-label"
                       id="model-select"
                       value={selectedModel}
-                      label="Model"
+                      label={t('models.model')}
                       onChange={handleModelChange}
                       disabled={isStreaming}
                       MenuProps={modelSelectMenuProps}
@@ -2877,12 +3078,12 @@ function ChatPage({
               )}
             </Box>
             <Box sx={{ pb: 0 }}>
-              <Tooltip title="Compare models">
+              <Tooltip title={t('chat.compareModels')}>
                 <IconButton
                   color={compareMode ? 'primary' : 'default'}
                   onClick={() => setCompareMode(!compareMode)}
                   disabled={isStreaming}
-                  aria-label="Toggle compare mode"
+                  aria-label={t('chat.toggleCompareMode')}
                 >
                   <CallSplitIcon />
                 </IconButton>
@@ -3010,8 +3211,7 @@ function ChatPage({
                       }}
                     >
                       <Typography variant="body1" color="text.secondary">
-                        Describe your project idea to receive a structured
-                        development plan, or ask a technical question.
+                        {t('chat.describeIdea')}
                       </Typography>
                     </Box>
                   ) : visibleRows.length === 0 ? (
@@ -3026,7 +3226,7 @@ function ChatPage({
                       }}
                     >
                       <Typography variant="body1" color="text.secondary">
-                        No messages match your filters.
+                        {t('chat.noMessagesMatchFilters')}
                       </Typography>
                     </Box>
                   ) : (
@@ -3188,7 +3388,7 @@ function ChatPage({
                       startIcon={<ArrowBackIcon />}
                       onClick={handleExitSelectionMode}
                     >
-                      Back
+                      {t('common.back')}
                     </Button>
                     <ExportMenu
                       messages={selectedMessages}
@@ -3283,39 +3483,66 @@ function ChatPage({
                   width: '100%',
                   minWidth: 0,
                   px: 3,
+                  mt: 0.75,
                   boxSizing: 'border-box',
                 }}
               >
-                <Alert
-                  severity="info"
-                  icon={<LockOutlinedIcon sx={{ fontSize: '0.8rem' }} />}
-                  variant="standard"
+                <Box
                   sx={{
-                    py: 0,
-                    px: 0,
-                    mt: 0.75,
-                    border: 'none',
-                    background: 'transparent',
-                    backgroundImage: 'none',
-                    backdropFilter: 'none',
-                    WebkitBackdropFilter: 'none',
-                    boxShadow: 'none',
+                    display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
+                    flexWrap: 'wrap',
+                    columnGap: 1.25,
+                    rowGap: 0.5,
                     width: '100%',
-                    '& .MuiAlert-icon': {
-                      py: 0,
-                      alignItems: 'center',
-                    },
-                    '& .MuiAlert-message': {
-                      fontSize: '0.65rem',
-                      py: 0,
-                      color: 'text.secondary',
-                    },
                   }}
                 >
-                  Your data is stored only in this browser tab.
-                </Alert>
+                  <Box
+                    sx={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 0.5,
+                    }}
+                  >
+                    <Tooltip
+                      title={
+                        t('privacy.information')
+                      }
+                      placement="top"
+                      arrow
+                    >
+                      <IconButton
+                        size="small"
+                        aria-label={t('privacy.ariaLabel')}
+                        sx={{
+                          width: 16,
+                          height: 16,
+                          minWidth: 16,
+                          p: 0,
+                          color: 'text.secondary',
+                        }}
+                      >
+                        <InfoOutlinedIcon sx={{ fontSize: '0.8rem' }} />
+                      </IconButton>
+                    </Tooltip>
+                    <Typography
+                      component="span"
+                      sx={{ fontSize: '0.65rem', color: 'text.secondary' }}
+                    >
+                      {t('privacy.dataStored')}
+                    </Typography>
+                  </Box>
+                  <Typography variant="caption" sx={{ opacity: 0.5 }}>
+                    ·
+                  </Typography>
+                  <Typography
+                    component="span"
+                    sx={{ fontSize: '0.65rem', color: 'text.secondary' }}
+                  >
+                    {t('privacy.aiWarning')}
+                  </Typography>
+                </Box>
               </Box>
             </Box>
             <Box
@@ -3352,23 +3579,22 @@ function ChatPage({
         aria-describedby="clear-history-dialog-description"
       >
         <DialogTitle id="clear-history-dialog-title">
-          Clear chat history?
+          {t('dialogs.clearHistoryTitle')}
         </DialogTitle>
         <DialogContent>
           <DialogContentText id="clear-history-dialog-description">
-            This will permanently remove all messages in this browser tab.
-            The action cannot be undone.
+            {t('dialogs.clearHistoryDescription')}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={handleCloseClearDialog}>Cancel</Button>
+          <Button onClick={handleCloseClearDialog}>{t('common.cancel')}</Button>
           <Button
             onClick={handleConfirmClear}
             color="error"
             variant="contained"
             autoFocus
           >
-            Clear
+            {t('dialogs.clearHistoryAction')}
           </Button>
         </DialogActions>
       </Dialog>
@@ -3380,28 +3606,24 @@ function ChatPage({
         aria-describedby="import-replace-dialog-description"
       >
         <DialogTitle id="import-replace-dialog-title">
-          Replace current session?
+          {t('dialogs.replaceSessionTitle')}
         </DialogTitle>
         <DialogContent>
           <DialogContentText id="import-replace-dialog-description">
-            This will replace all messages currently in this browser tab
-            with {pendingImportCount} imported message
-            {pendingImportCount === 1 ? '' : 's'}.
-            {pendingImportIsMarkdown
-              ? ' Markdown import restores text context only; structured plan cards, metrics and compare pairs are not restored.'
-              : ''}
-            {' '}The action cannot be undone.
+            {t('dialogs.replaceSessionDescription', { count: pendingImportCount })}
+            {pendingImportIsMarkdown ? ` ${t('dialogs.markdownImportNote')}` : ''}
+            {' '}{t('dialogs.irreversible')}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={onCancelImport}>Cancel</Button>
+          <Button onClick={onCancelImport}>{t('common.cancel')}</Button>
           <Button
             onClick={onConfirmImport}
             color="primary"
             variant="contained"
             autoFocus
           >
-            Replace
+            {t('common.replace')}
           </Button>
         </DialogActions>
       </Dialog>

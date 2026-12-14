@@ -8,9 +8,11 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { Box, Button, Paper, Typography } from '@mui/material';
+import type { TranslateFunction } from '../../context/LanguageContext';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
+  t: TranslateFunction;
 }
 
 interface ErrorBoundaryState {
@@ -56,15 +58,14 @@ class ErrorBoundary extends Component<
             sx={{ p: 4, maxWidth: 520, width: '100%' }}
           >
             <Typography variant="h6" sx={{ fontWeight: 600, mb: 1 }}>
-              Something went wrong
+              {this.props.t('errorBoundary.title')}
             </Typography>
             <Typography
               variant="body2"
               color="text.secondary"
               sx={{ mb: 3 }}
             >
-              The application encountered an unexpected error. Reloading
-              the page usually fixes it.
+              {this.props.t('errorBoundary.description')}
             </Typography>
             {this.state.message ? (
               <Typography
@@ -84,7 +85,7 @@ class ErrorBoundary extends Component<
               </Typography>
             ) : null}
             <Button variant="contained" onClick={this.handleReload}>
-              Reload
+              {this.props.t('errorBoundary.reload')}
             </Button>
           </Paper>
         </Box>

@@ -25,6 +25,7 @@
 
 import { memo } from 'react';
 import type { ReactNode } from 'react';
+import { useLanguage } from '../../context/LanguageContext';
 import { Box, Typography } from '@mui/material';
 import type { NavAnchor } from '../../utils/chatNavigation';
 
@@ -66,6 +67,7 @@ const SearchMatchBar = memo(function SearchMatchBar({
   hiddenAboveMatchCount = 0,
   hiddenBelowMatchCount = 0,
 }: SearchMatchBarProps): ReactNode {
+  const { t } = useLanguage();
   if (anchors.length === 0) {
     return null;
   }
@@ -119,7 +121,7 @@ const SearchMatchBar = memo(function SearchMatchBar({
   return (
     <Box
       component="aside"
-      aria-label="Search matches"
+      aria-label={t('search.matches')}
       sx={{
         display: 'flex',
         flexDirection: 'column',

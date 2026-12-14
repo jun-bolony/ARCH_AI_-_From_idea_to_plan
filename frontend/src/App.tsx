@@ -60,6 +60,7 @@
 //   - Persists enabled, paused and opacity settings in localStorage.
 //   - Keeps the background independent from chat state and API behavior.
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import type { ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import {
   Box,
@@ -70,6 +71,7 @@ import {
 } from '@mui/material';
 import AnimatedBackground from './components/common/AnimatedBackground';
 import ErrorBoundary from './components/common/ErrorBoundary';
+import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import GlobalNavBar from './components/common/GlobalNavBar';
 import WakeUpScreen from './components/common/WakeUpScreen';
 import ChatPage from './pages/ChatPage';
@@ -240,6 +242,7 @@ const globalStyles = (
 );
 
 function AppShell() {
+  const { t } = useLanguage();
   const [messages, setMessages] = useState<UIMessage[]>(() => loadHistory());
   const [isStreaming, setIsStreaming] = useState(false);
   const [promptSettings, setPromptSettings] = useState<PromptSettings>(() =>
@@ -377,8 +380,8 @@ function AppShell() {
     if (restoredModel) {
       setSelectedModel(restoredModel);
     }
-    setSuccessMessage(`Imported ${result.messages.length} message(s).`);
-  }, []);
+    setSuccessMessage(t('notifications.importedMessages', { count: result.messages.length }));
+  }, [t]);
 
   const handleImport = useCallback(
     (result: ImportResult) => {
@@ -511,17 +514,24 @@ function AppShell() {
   );
 }
 
+function LocalizedErrorBoundary({ children }: { children: ReactNode }) {
+  const { t } = useLanguage();
+  return <ErrorBoundary t={t}>{children}</ErrorBoundary>;
+}
+
 function App() {
   return (
-    <ThemeProvider theme={theme}>
+    <LanguageProvider>
+      <ThemeProvider theme={theme}>
       <CssBaseline />
       {globalStyles}
-      <ErrorBoundary>
+      <LocalizedErrorBoundary>
         <BrowserRouter>
           <AppShell />
         </BrowserRouter>
-      </ErrorBoundary>
-    </ThemeProvider>
+      </LocalizedErrorBoundary>
+      </ThemeProvider>
+    </LanguageProvider>
   );
 }
 

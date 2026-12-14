@@ -15,6 +15,7 @@ import {
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import MermaidDiagram from './MermaidDiagram';
 import SuccessSnackbar from '../common/SuccessSnackbar';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface MermaidViewerDialogProps {
   open: boolean;
@@ -311,6 +312,7 @@ export default function MermaidViewerDialog({
   onClose,
   code,
 }: MermaidViewerDialogProps) {
+  const { t } = useLanguage();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hasRenderedSvg, setHasRenderedSvg] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -344,7 +346,7 @@ export default function MermaidViewerDialog({
             suggestedName: PNG_FILE_NAME,
             types: [
               {
-                description: 'PNG image',
+                description: t('diagram.pngImageDescription'),
                 accept: { 'image/png': ['.png'] },
               },
             ],
@@ -375,23 +377,19 @@ export default function MermaidViewerDialog({
           }
           throw error;
         }
-        setSaveSuccess('Architecture diagram saved successfully.');
+        setSaveSuccess(t('notifications.diagramSaved'));
       } else {
         downloadBlob(pngBlob, PNG_FILE_NAME);
-        setSaveSuccess('PNG download started. Check your browser downloads.');
+        setSaveSuccess(t('notifications.pngDownloadStarted'));
       }
     } catch (error) {
       if (!isAbortError(error)) {
-        setSaveError(
-          error instanceof Error
-            ? error.message
-            : 'The diagram could not be saved as PNG.',
-        );
+        setSaveError(t('notifications.pngSaveFailed'));
       }
     } finally {
       setIsSaving(false);
     }
-  }, [code, isSaving, open]);
+  }, [code, isSaving, open, t]);
 
   return (
     <>
@@ -417,7 +415,7 @@ export default function MermaidViewerDialog({
         }}
       >
         <DialogTitle id="mermaid-viewer-dialog-title" sx={{ flexShrink: 0 }}>
-          Architecture diagram
+          {t('diagram.title')}
         </DialogTitle>
         <DialogContent
           dividers
@@ -435,7 +433,7 @@ export default function MermaidViewerDialog({
             <MermaidDiagram code={code} onSvgChange={handleSvgChange} />
           ) : (
             <Box sx={{ py: 4, textAlign: 'center', flex: 1 }}>
-              No diagram available.
+              {t('diagram.noDiagram')}
             </Box>
           )}
           {saveError && (
@@ -456,9 +454,9 @@ export default function MermaidViewerDialog({
             }
             disabled={!code || !hasRenderedSvg || isSaving}
           >
-            {isSaving ? 'Saving...' : 'Save PNG'}
+            {isSaving ? t('diagram.saving') : t('diagram.savePng')}
           </Button>
-          <Button onClick={onClose}>Close</Button>
+          <Button onClick={onClose}>{t('diagram.close')}</Button>
         </DialogActions>
       </Dialog>
       <SuccessSnackbar

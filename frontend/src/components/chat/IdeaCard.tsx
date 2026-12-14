@@ -102,6 +102,11 @@ import {
   GLASS_SURFACE_OPACITY,
   glassBackdropSx,
 } from '../../styles/glass';
+import { useLanguage } from '../../context/LanguageContext';
+import {
+  localizeLegacySectionColumn,
+  localizeLegacySectionTitle,
+} from '../../utils/planLocalization';
 
 const HORIZONTAL_ARROW_TRANSITION_MS = 400;
 const HORIZONTAL_LAYOUT_TRANSITION_MS = 500;
@@ -161,6 +166,7 @@ const DynamicSection = ({
   query: string;
   messageId: string;
 }) => {
+  const { t } = useLanguage();
   if (section.type === 'table') {
     return (
       <TableContainer
@@ -179,7 +185,7 @@ const DynamicSection = ({
                   sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}
                 >
                   <HighlightedText
-                    text={column}
+                    text={localizeLegacySectionColumn(section.title, column, t)}
                     query={query}
                     messageId={messageId}
                   />
@@ -289,90 +295,98 @@ const SummaryPlanSection = ({
   plan,
   query,
   messageId,
-}: PlanSectionProps) => (
-  <Box data-summary-id={messageId} sx={{ width: '100%' }}>
-    <SectionHeader
-      icon={<ArticleOutlinedIcon fontSize="small" sx={{ color: '#e28a98' }} />}
-      title={
-        <HighlightedText
-          text={plan.labels.summary}
-          query={query}
-          messageId={messageId}
-        />
-      }
-    />
-    <SummaryBullets
-      bullets={plan.summary}
-      query={query}
-      messageId={messageId}
-    />
-  </Box>
-);
+}: PlanSectionProps) => {
+  const { t } = useLanguage();
+
+  return (
+    <Box data-summary-id={messageId} sx={{ width: '100%' }}>
+      <SectionHeader
+        icon={<ArticleOutlinedIcon fontSize="small" sx={{ color: '#e28a98' }} />}
+        title={
+          <HighlightedText
+            text={plan.labels.summary === 'Summary' ? t('plan.summary') : plan.labels.summary}
+            query={query}
+            messageId={messageId}
+          />
+        }
+      />
+      <SummaryBullets
+        bullets={plan.summary}
+        query={query}
+        messageId={messageId}
+      />
+    </Box>
+  );
+};
 
 const TechStackPlanSection = ({
   plan,
   query,
   messageId,
-}: PlanSectionProps) => (
-  <Box sx={{ width: '100%' }}>
-    <SectionHeader
-      icon={<LayersOutlinedIcon fontSize="small" color="primary" />}
-      title={
-        <HighlightedText
-          text={plan.labels.stack}
-          query={query}
-          messageId={messageId}
-        />
-      }
-    />
-    <Stack
-      spacing={2}
-      sx={{
-        width: 'fit-content',
-        maxWidth: '100%',
-        mx: 'auto',
-        alignItems: 'center',
-      }}
-    >
-      {plan.stack.map((area, areaIdx) => (
-        <Box
-          key={`${area.area}-${areaIdx}`}
-          sx={{ textAlign: 'center' }}
-        >
-          <Chip size="small" label={area.area} sx={{ mb: 1 }} />
-          <Stack spacing={0.5} sx={{ alignItems: 'center' }}>
-            {area.options.map((option, optionIdx) => (
-              <Typography
-                key={`${option.name}-${optionIdx}`}
-                variant="body2"
-                component="div"
-                sx={{ textAlign: 'center' }}
-              >
-                <Box component="span" sx={{ fontWeight: 600 }}>
-                  <HighlightedText
-                    text={option.name}
-                    query={query}
-                    messageId={messageId}
-                  />
-                </Box>
-                {option.note && (
-                  <Box component="span" sx={{ color: 'text.secondary' }}>
-                    {' - '}
+}: PlanSectionProps) => {
+  const { t } = useLanguage();
+
+  return (
+    <Box sx={{ width: '100%' }}>
+      <SectionHeader
+        icon={<LayersOutlinedIcon fontSize="small" color="primary" />}
+        title={
+          <HighlightedText
+            text={plan.labels.stack === 'Tech Stack' ? t('plan.techStack') : plan.labels.stack}
+            query={query}
+            messageId={messageId}
+          />
+        }
+      />
+      <Stack
+        spacing={2}
+        sx={{
+          width: 'fit-content',
+          maxWidth: '100%',
+          mx: 'auto',
+          alignItems: 'center',
+        }}
+      >
+        {plan.stack.map((area, areaIdx) => (
+          <Box
+            key={`${area.area}-${areaIdx}`}
+            sx={{ textAlign: 'center' }}
+          >
+            <Chip size="small" label={area.area} sx={{ mb: 1 }} />
+            <Stack spacing={0.5} sx={{ alignItems: 'center' }}>
+              {area.options.map((option, optionIdx) => (
+                <Typography
+                  key={`${option.name}-${optionIdx}`}
+                  variant="body2"
+                  component="div"
+                  sx={{ textAlign: 'center' }}
+                >
+                  <Box component="span" sx={{ fontWeight: 600 }}>
                     <HighlightedText
-                      text={option.note}
+                      text={option.name}
                       query={query}
                       messageId={messageId}
                     />
                   </Box>
-                )}
-              </Typography>
-            ))}
-          </Stack>
-        </Box>
-      ))}
-    </Stack>
-  </Box>
-);
+                  {option.note && (
+                    <Box component="span" sx={{ color: 'text.secondary' }}>
+                      {' - '}
+                      <HighlightedText
+                        text={option.note}
+                        query={query}
+                        messageId={messageId}
+                      />
+                    </Box>
+                  )}
+                </Typography>
+              ))}
+            </Stack>
+          </Box>
+        ))}
+      </Stack>
+    </Box>
+  );
+};
 
 const DynamicPlanSection = ({
   section,
@@ -382,78 +396,86 @@ const DynamicPlanSection = ({
   section: ProjectSection;
   query: string;
   messageId: string;
-}) => (
-  <Box sx={{ width: '100%' }}>
-    <SectionHeader
-      icon={<WidgetsOutlinedIcon fontSize="small" sx={{ color: '#e28a98' }} />}
-      title={
-        <HighlightedText
-          text={section.title}
-          query={query}
-          messageId={messageId}
-        />
-      }
-    />
-    <DynamicSection
-      section={section}
-      query={query}
-      messageId={messageId}
-    />
-  </Box>
-);
+}) => {
+  const { t } = useLanguage();
+
+  return (
+    <Box sx={{ width: '100%' }}>
+      <SectionHeader
+        icon={<WidgetsOutlinedIcon fontSize="small" sx={{ color: '#e28a98' }} />}
+        title={
+          <HighlightedText
+            text={localizeLegacySectionTitle(section.title, t)}
+            query={query}
+            messageId={messageId}
+          />
+        }
+      />
+      <DynamicSection
+        section={section}
+        query={query}
+        messageId={messageId}
+      />
+    </Box>
+  );
+};
 
 const RisksPlanSection = ({
   plan,
   query,
   messageId,
-}: PlanSectionProps) => (
-  <Box sx={{ width: '100%' }}>
-    <SectionHeader
-      icon={<WarningAmberOutlinedIcon fontSize="small" color="warning" />}
-      title={
-        <HighlightedText
-          text={plan.labels.risks}
-          query={query}
-          messageId={messageId}
-        />
-      }
-    />
-    <Stack
-      spacing={1}
-      sx={{
-        width: 'fit-content',
-        maxWidth: '100%',
-        mx: 'auto',
-        alignItems: 'center',
-      }}
-    >
-      {plan.risks.map((risk, idx) => (
-        <Box key={`${risk.title}-${idx}`} sx={{ textAlign: 'center' }}>
-          <Typography variant="body2" sx={{ fontWeight: 600 }}>
-            <HighlightedText
-              text={risk.title}
-              query={query}
-              messageId={messageId}
-            />
-          </Typography>
-          {risk.description && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ display: 'block' }}
-            >
+}: PlanSectionProps) => {
+  const { t } = useLanguage();
+
+  return (
+    <Box sx={{ width: '100%' }}>
+      <SectionHeader
+        icon={<WarningAmberOutlinedIcon fontSize="small" color="warning" />}
+        title={
+          <HighlightedText
+            text={plan.labels.risks === 'Risks' ? t('plan.risks') : plan.labels.risks}
+            query={query}
+            messageId={messageId}
+          />
+        }
+      />
+      <Stack
+        spacing={1}
+        sx={{
+          width: 'fit-content',
+          maxWidth: '100%',
+          mx: 'auto',
+          alignItems: 'center',
+        }}
+      >
+        {plan.risks.map((risk, idx) => (
+          <Box key={`${risk.title}-${idx}`} sx={{ textAlign: 'center' }}>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>
               <HighlightedText
-                text={risk.description}
+                text={risk.title}
                 query={query}
                 messageId={messageId}
               />
             </Typography>
-          )}
-        </Box>
-      ))}
-    </Stack>
-  </Box>
-);
+            {risk.description && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ display: 'block' }}
+              >
+                <HighlightedText
+                  text={risk.description}
+                  query={query}
+                  messageId={messageId}
+                />
+              </Typography>
+            )}
+          </Box>
+        ))}
+      </Stack>
+    </Box>
+  );
+};
 
 function IdeaCardComponent({
   plan,
@@ -466,6 +488,7 @@ function IdeaCardComponent({
   forceExpanded = false,
   matchCount = 0,
 }: IdeaCardProps) {
+  const { t } = useLanguage();
   const dividerColor = 'rgba(181, 204, 228, 0.28)';
   const [horizontalTransitionActiveState, setHorizontalTransitionActiveState] =
     useState(horizontalExpanded);
@@ -593,8 +616,8 @@ function IdeaCardComponent({
           <Tooltip
             title={
               horizontalExpanded
-                ? 'Collapse horizontal view'
-                : 'Expand horizontally'
+                ? t('plan.collapseHorizontal')
+                : t('plan.expandHorizontal')
             }
           >
             <span>
@@ -607,8 +630,8 @@ function IdeaCardComponent({
                 disabled={!onToggleHorizontal}
                 aria-label={
                   horizontalExpanded
-                    ? 'Collapse horizontal view'
-                    : 'Expand horizontally'
+                    ? t('plan.collapseHorizontal')
+                    : t('plan.expandHorizontal')
                 }
                 aria-pressed={horizontalExpanded}
                 sx={{
@@ -632,8 +655,8 @@ function IdeaCardComponent({
             aria-expanded={isVerticalExpanded}
             aria-label={
               isVerticalExpanded
-                ? 'Collapse vertical view'
-                : 'Expand vertically'
+                ? t('plan.collapseVertical')
+                : t('plan.expandVertical')
             }
             sx={{
               flex: 1,
@@ -680,7 +703,7 @@ function IdeaCardComponent({
                   }}
                 >
                   <HighlightedText
-                    text={plan.title}
+                    text={plan.title === 'Development Plan' ? t('plan.developmentPlan') : plan.title}
                     query={query}
                     messageId={messageId}
                   />
@@ -688,7 +711,7 @@ function IdeaCardComponent({
                 {matchCount > 0 && !isExpanded ? (
                   <Chip
                     size="small"
-                    label={`${matchCount} match${matchCount === 1 ? '' : 'es'}`}
+                    label={t(matchCount === 1 ? 'plan.matchOne' : 'plan.matchMany', { count: matchCount })}
                     sx={{
                       height: 20,
                       fontSize: 11,
@@ -703,7 +726,7 @@ function IdeaCardComponent({
           </CardActionArea>
 
           <Tooltip
-            title={isVerticalExpanded ? 'Collapse vertically' : 'Expand vertically'}
+            title={isVerticalExpanded ? t('plan.collapseVerticalTooltip') : t('plan.expandVertical')}
           >
             <IconButton
               size="small"
@@ -713,8 +736,8 @@ function IdeaCardComponent({
               }}
               aria-label={
                 isVerticalExpanded
-                  ? 'Collapse vertical view'
-                  : 'Expand vertically'
+                  ? t('plan.collapseVertical')
+                  : t('plan.expandVertical')
               }
               aria-expanded={isVerticalExpanded}
               sx={{

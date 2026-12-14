@@ -67,6 +67,12 @@ import type {
   PlanHighlights,
 } from '../../utils/diffHighlights';
 import { glassBackdropSx } from '../../styles/glass';
+import { useLanguage } from '../../context/LanguageContext';
+import type { TranslateFunction } from '../../context/LanguageContext';
+import {
+  localizeLegacySectionColumn,
+  localizeLegacySectionTitle,
+} from '../../utils/planLocalization';
 
 interface DiffPlanCardProps {
   plan: ProjectPlan;
@@ -162,12 +168,12 @@ function cellStatusSx(status: DiffItemStatus) {
   return {};
 }
 
-function tooltipTitle(status: DiffItemStatus): string | null {
+function tooltipTitle(status: DiffItemStatus, t: TranslateFunction): string | null {
   if (status === 'unique') {
-    return 'Unique to this side';
+    return t('plan.uniqueToSide');
   }
   if (status === 'different') {
-    return 'Same key, different content';
+    return t('plan.sameKeyDifferentContent');
   }
   return null;
 }
@@ -183,7 +189,8 @@ function DiffTooltip({
   status: DiffItemStatus;
   children: ReactElement;
 }): ReactNode {
-  const title = tooltipTitle(status);
+  const { t } = useLanguage();
+  const title = tooltipTitle(status, t);
   if (!title) {
     return children;
   }
@@ -208,6 +215,7 @@ function SectionTitle({ children }: { children: ReactNode }): ReactNode {
 function renderSection(
   section: HighlightedSection,
   index: number,
+  t: TranslateFunction,
 ): ReactNode {
   const key = `${section.title}-${index}`;
 
@@ -216,12 +224,12 @@ function renderSection(
       <Box key={key} sx={{ mb: 1 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-            {section.title}
+            {localizeLegacySectionTitle(section.title, t)}
           </Typography>
           {section.status === 'unique' ? (
             <Chip
               size="small"
-              label="unique"
+              label={t('plan.unique')}
               color="warning"
               variant="outlined"
             />
@@ -236,7 +244,7 @@ function renderSection(
                     key={`${column}-${columnIndex}`}
                     sx={{ fontWeight: 600 }}
                   >
-                    {column}
+                    {localizeLegacySectionColumn(section.title, column, t)}
                   </TableCell>
                 ))}
               </TableRow>
@@ -255,8 +263,8 @@ function renderSection(
                         <Tooltip
                           title={
                             cell.status === 'unique'
-                              ? 'Unique to this side'
-                              : 'Same key, different content'
+                              ? t('plan.uniqueToSide')
+                              : t('plan.sameKeyDifferentContent')
                           }
                           arrow
                           placement="top"
@@ -284,12 +292,12 @@ function renderSection(
     <Box key={key} sx={{ mb: 1 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-          {section.title}
+          {localizeLegacySectionTitle(section.title, t)}
         </Typography>
         {section.status === 'unique' ? (
           <Chip
             size="small"
-            label="unique"
+            label={t('plan.unique')}
             color="warning"
             variant="outlined"
           />
@@ -321,6 +329,7 @@ export default function DiffPlanCard({
   expanded,
   onToggle,
 }: DiffPlanCardProps): ReactNode {
+  const { t } = useLanguage();
   return (
     <Card
       variant="outlined"
@@ -361,7 +370,7 @@ export default function DiffPlanCard({
             }}
           >
             <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-              {plan.title} (diff view)
+              {plan.title === 'Development Plan' ? t('plan.developmentPlan') : plan.title} {t('plan.diffView')}
             </Typography>
             <ExpandMoreIcon
               sx={{
@@ -381,7 +390,7 @@ export default function DiffPlanCard({
       >
         <Box sx={{ overflow: 'hidden' }}>
           <CardContent sx={{ pt: 0 }}>
-            <SectionTitle>Summary</SectionTitle>
+            <SectionTitle>{t('plan.summary')}</SectionTitle>
             <Stack direction="column" spacing={0.25}>
               {highlights.summary.map((bullet, index) => (
                 <DiffTooltip
@@ -395,7 +404,7 @@ export default function DiffPlanCard({
               ))}
             </Stack>
 
-            <SectionTitle>Tech Stack</SectionTitle>
+            <SectionTitle>{t('plan.techStack')}</SectionTitle>
             <Stack direction="column" spacing={0.5}>
               {highlights.stack.map((area, areaIndex) => (
                 <Box key={`area-${areaIndex}`} sx={areaStatusSx(area.status)}>
@@ -424,14 +433,14 @@ export default function DiffPlanCard({
 
             {highlights.sections.length > 0 ? (
               <>
-                <SectionTitle>Sections</SectionTitle>
+                <SectionTitle>{t('plan.sections')}</SectionTitle>
                 {highlights.sections.map((section, index) =>
-                  renderSection(section, index),
+                  renderSection(section, index, t),
                 )}
               </>
             ) : null}
 
-            <SectionTitle>Risks</SectionTitle>
+            <SectionTitle>{t('plan.risks')}</SectionTitle>
             <Stack direction="column" spacing={0.25}>
               {highlights.risks.map((risk, index) => (
                 <DiffTooltip key={`risk-${index}`} status={risk.status}>

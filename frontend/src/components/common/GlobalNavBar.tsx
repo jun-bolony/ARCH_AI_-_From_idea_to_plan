@@ -25,8 +25,8 @@
 // The brand mark is loaded from /arch-mark.png in the public directory.
 // The session dashboard is displayed on its own translucent dark surface.
 //
-// Language switching is intentionally not included here; it will be
-// wired in when the i18n stage (Stage 12) lands.
+// The language selector is anchored to the main workspace so it aligns
+// with the page search control while sharing the navbar action edge.
 import {
   Badge,
   Box,
@@ -42,6 +42,7 @@ import GitHubIcon from '@mui/icons-material/GitHub';
 import TuneIcon from '@mui/icons-material/Tune';
 import type { ReactNode } from 'react';
 import SessionDashboard from '../chat/SessionDashboard';
+import { useLanguage } from '../../context/LanguageContext';
 import type { SessionStats } from '../chat/SessionDashboard';
 import ImportMenu from '../chat/ImportMenu';
 import type { ImportResult } from '../../utils/importFormats';
@@ -82,6 +83,7 @@ function GlobalNavBar({
   onImportError,
   onOpenPromptDialog,
 }: GlobalNavBarProps): ReactNode {
+  const { t } = useLanguage();
   return (
     <Box
       component="header"
@@ -221,27 +223,27 @@ function GlobalNavBar({
       >
         {/* Group 3: Prompt, Filters, Diagram */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-          <Tooltip title="System prompt">
+          <Tooltip title={t('nav.systemPrompt')}>
             <span>
               <IconButton
                 size="small"
                 onClick={onOpenPromptDialog}
                 disabled={isStreaming}
-                aria-label="System prompt"
+                aria-label={t('nav.systemPrompt')}
               >
                 <TuneIcon fontSize="small" />
               </IconButton>
             </span>
           </Tooltip>
 
-          <Tooltip title="Toggle filters">
+          <Tooltip title={t('nav.toggleFilters')}>
             <span>
               <Badge badgeContent={activeFilterCount} color="primary">
                 <IconButton
                   size="small"
                   onClick={onToggleFilters}
                   aria-expanded={isFilterSidebarOpen}
-                  aria-label="Toggle filters"
+                  aria-label={t('nav.toggleFilters')}
                   disabled={isStreaming || messagesLength === 0}
                 >
                   <FilterListIcon fontSize="small" />
@@ -253,8 +255,8 @@ function GlobalNavBar({
           <Tooltip
             title={
               hasMermaidCode
-                ? 'View architecture diagram'
-                : 'No plan available to visualize'
+                ? t('nav.viewArchitectureDiagram')
+                : t('nav.noPlanAvailable')
             }
           >
             <span>
@@ -262,7 +264,7 @@ function GlobalNavBar({
                 size="small"
                 onClick={onOpenMermaidDialog}
                 disabled={isStreaming || !hasMermaidCode}
-                aria-label="View architecture diagram"
+                aria-label={t('nav.viewArchitectureDiagram')}
               >
                 <AccountTreeOutlinedIcon fontSize="small" />
               </IconButton>
@@ -277,13 +279,13 @@ function GlobalNavBar({
             onImport={onImport}
             onImportError={onImportError}
           />
-          <Tooltip title="Export">
+          <Tooltip title={t('nav.export')}>
             <span>
               <IconButton
                 size="small"
                 onClick={onMainExportClick}
                 disabled={isStreaming || messagesLength === 0}
-                aria-label="Export"
+                aria-label={t('nav.export')}
               >
                 <DownloadOutlinedIcon fontSize="small" />
               </IconButton>
@@ -293,14 +295,14 @@ function GlobalNavBar({
 
         {/* Group 1: GitHub */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-          <Tooltip title="View on GitHub">
+          <Tooltip title={t('nav.viewOnGitHub')}>
             <IconButton
               component="a"
               href={GITHUB_URL}
               target="_blank"
               rel="noopener noreferrer"
               size="small"
-              aria-label="View source on GitHub"
+              aria-label={t('nav.viewSourceOnGitHub')}
             >
               <GitHubIcon fontSize="small" />
             </IconButton>

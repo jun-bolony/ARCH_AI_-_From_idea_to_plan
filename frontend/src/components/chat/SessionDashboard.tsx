@@ -16,6 +16,7 @@
 
 import { Box, Tooltip, Typography } from '@mui/material';
 import { formatLatency } from '../../pages/chatPageHelpers';
+import { useLanguage } from '../../context/LanguageContext';
 
 export interface SessionStats {
   avgLatencyMs: number;
@@ -36,6 +37,7 @@ export default function SessionDashboard({
   stats,
   personalized,
 }: SessionDashboardProps) {
+  const { t } = useLanguage();
   const likedPercent =
     stats.ratedCount > 0
       ? Math.round((stats.likedCount / stats.ratedCount) * 100)
@@ -56,31 +58,30 @@ export default function SessionDashboard({
         variant="caption"
         sx={{ fontWeight: 600, color: 'text.secondary' }}
       >
-        Session metrics
+        {t('metrics.sessionTitle')}
       </Typography>
 
       <Typography variant="caption">
-        Avg latency: <strong>{formatLatency(stats.avgLatencyMs)}</strong>
+        {t('metrics.avgLatency')} <strong>{formatLatency(stats.avgLatencyMs)}</strong>
       </Typography>
 
       <Typography variant="caption">
-        Total tokens: <strong>{stats.totalTokens.toLocaleString()}</strong>
+        {t('metrics.totalTokens')} <strong>{stats.totalTokens.toLocaleString()}</strong>
       </Typography>
 
       {stats.ratedCount > 0 ? (
         <Typography variant="caption">
-          Liked: <strong>{stats.likedCount}</strong> ({likedPercent}%)
+          {t('metrics.liked')} <strong>{stats.likedCount}</strong> ({likedPercent}%)
         </Typography>
       ) : null}
 
       {personalized ? (
-        <Tooltip title="Future responses adapt to your likes and dislikes in this session">
+        <Tooltip title={t('metrics.futureResponsesAdapt')}>
           <Typography
             variant="caption"
             sx={{ color: 'success.main', fontWeight: 600 }}
           >
-            Personalized from {stats.likedCount} liked / {stats.dislikedCount}{' '}
-            disliked
+            {t('metrics.personalizedFrom', { liked: stats.likedCount, disliked: stats.dislikedCount })}
           </Typography>
         </Tooltip>
       ) : null}

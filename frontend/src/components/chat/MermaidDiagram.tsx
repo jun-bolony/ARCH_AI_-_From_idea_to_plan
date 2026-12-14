@@ -1,5 +1,5 @@
 // frontend/src/components/chat/MermaidDiagram.tsx
-// v0.18.20: center the top-to-bottom diagram in a square export/display surface.
+// v0.18.23: add pointer-based zoom and pan controls to the diagram viewport.
 //
 // Renders a Mermaid diagram from its textual definition.
 //
@@ -24,10 +24,25 @@
 // when several diagrams are rendered back to back (e.g. two dialogs
 // opened in quick succession, or a future side-by-side comparison
 // view).
+//
+// The viewport supports mouse dragging, one-finger touch panning, and
+// two-finger pinch zoom. Zoom controls remain separate from the canvas
+// transform so they stay fixed in the viewport while the diagram moves.
 
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Box, CircularProgress } from '@mui/material';
+import type { PointerEvent as ReactPointerEvent } from 'react';
+import {
+  Alert,
+  Box,
+  CircularProgress,
+  IconButton,
+  Tooltip,
+} from '@mui/material';
+import CenterFocusStrongOutlinedIcon from '@mui/icons-material/CenterFocusStrongOutlined';
+import ZoomInOutlinedIcon from '@mui/icons-material/ZoomInOutlined';
+import ZoomOutOutlinedIcon from '@mui/icons-material/ZoomOutOutlined';
 import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../../styles/glass';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface MermaidDiagramProps {
   code: string;
@@ -40,14 +55,54 @@ interface MermaidDiagramProps {
 // attempt, which is sufficient because JS is single-threaded.
 let renderCounter = 0;
 
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 0.25;
+
+interface PointerPosition {
+  x: number;
+  y: number;
+}
+
+interface DiagramGesture {
+  mode: 'idle' | 'pan' | 'pinch';
+  lastX: number;
+  lastY: number;
+  initialDistance: number;
+  initialZoom: number;
+}
+
+function clampZoom(value: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+}
+
+function getPointerDistance(
+  first: PointerPosition,
+  second: PointerPosition,
+): number {
+  return Math.hypot(second.x - first.x, second.y - first.y);
+}
+
 export default function MermaidDiagram({
   code,
   onSvgChange,
 }: MermaidDiagramProps) {
+  const { t } = useLanguage();
   const [svgContent, setSvgContent] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const pointersRef = useRef<Map<number, PointerPosition>>(new Map());
+  const gestureRef = useRef<DiagramGesture>({
+    mode: 'idle',
+    lastX: 0,
+    lastY: 0,
+    initialDistance: 0,
+    initialZoom: 1,
+  });
 
   // Load mermaid lazily and render the diagram whenever the code
   // prop changes. The "cancelled" flag guards every state update so an
@@ -59,6 +114,11 @@ export default function MermaidDiagram({
       setIsLoading(true);
       setErrorMessage(null);
       setSvgContent(null);
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      setIsDragging(false);
+      pointersRef.current.clear();
+      gestureRef.current.mode = 'idle';
 
       try {
         const mermaidModule = await import('mermaid');
@@ -84,9 +144,10 @@ export default function MermaidDiagram({
         if (cancelled) {
           return;
         }
-        const message =
-          err instanceof Error ? err.message : 'Failed to render diagram.';
-        setErrorMessage(message);
+        setErrorMessage(t('diagram.renderFailed'));
+        if (err instanceof Error) {
+          console.error('[Mermaid] Failed to render diagram:', err);
+        }
       } finally {
         if (!cancelled) {
           setIsLoading(false);
@@ -99,7 +160,7 @@ export default function MermaidDiagram({
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, t]);
 
   // Inject the rendered SVG into the container once it is available.
   // Clearing the container when svgContent is null ensures a fresh
@@ -112,6 +173,132 @@ export default function MermaidDiagram({
     container.innerHTML = svgContent ?? '';
     onSvgChange?.(container.querySelector('svg'));
   }, [svgContent, onSvgChange]);
+
+  const handlePointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void => {
+    if (event.pointerType === 'mouse' && event.button !== 0) {
+      return;
+    }
+
+    event.preventDefault();
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Continue with viewport-local pointer events if capture is unavailable.
+    }
+
+    const position = { x: event.clientX, y: event.clientY };
+    pointersRef.current.set(event.pointerId, position);
+
+    if (pointersRef.current.size >= 2) {
+      const activePointers = Array.from(pointersRef.current.values()).slice(
+        0,
+        2,
+      );
+      gestureRef.current = {
+        mode: 'pinch',
+        lastX: 0,
+        lastY: 0,
+        initialDistance: Math.max(
+          getPointerDistance(activePointers[0], activePointers[1]),
+          1,
+        ),
+        initialZoom: zoom,
+      };
+    } else {
+      gestureRef.current = {
+        mode: 'pan',
+        lastX: position.x,
+        lastY: position.y,
+        initialDistance: 0,
+        initialZoom: zoom,
+      };
+    }
+
+    setIsDragging(true);
+  };
+
+  const handlePointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void => {
+    if (!pointersRef.current.has(event.pointerId)) {
+      return;
+    }
+
+    event.preventDefault();
+    const position = { x: event.clientX, y: event.clientY };
+    pointersRef.current.set(event.pointerId, position);
+
+    if (pointersRef.current.size >= 2) {
+      const activePointers = Array.from(pointersRef.current.values()).slice(
+        0,
+        2,
+      );
+      const currentDistance = getPointerDistance(
+        activePointers[0],
+        activePointers[1],
+      );
+      const { initialDistance, initialZoom } = gestureRef.current;
+
+      if (initialDistance > 0) {
+        setZoom(clampZoom(initialZoom * (currentDistance / initialDistance)));
+      }
+      return;
+    }
+
+    if (gestureRef.current.mode === 'pan') {
+      const deltaX = position.x - gestureRef.current.lastX;
+      const deltaY = position.y - gestureRef.current.lastY;
+      gestureRef.current.lastX = position.x;
+      gestureRef.current.lastY = position.y;
+      setPan((current) => ({
+        x: current.x + deltaX,
+        y: current.y + deltaY,
+      }));
+    }
+  };
+
+  const handlePointerEnd = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ): void => {
+    if (!pointersRef.current.has(event.pointerId)) {
+      return;
+    }
+
+    pointersRef.current.delete(event.pointerId);
+    const remainingPointer = pointersRef.current.values().next().value as
+      | PointerPosition
+      | undefined;
+
+    if (!remainingPointer) {
+      gestureRef.current.mode = 'idle';
+      setIsDragging(false);
+      return;
+    }
+
+    // Continue with a one-pointer pan after a pinch gesture ends.
+    gestureRef.current = {
+      mode: 'pan',
+      lastX: remainingPointer.x,
+      lastY: remainingPointer.y,
+      initialDistance: 0,
+      initialZoom: zoom,
+    };
+  };
+
+  const handleZoomIn = (): void => {
+    setZoom((current) => clampZoom(current + ZOOM_STEP));
+  };
+
+  const handleZoomOut = (): void => {
+    setZoom((current) => clampZoom(current - ZOOM_STEP));
+  };
+
+  const handleResetView = (): void => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
 
   if (isLoading) {
     return (
@@ -174,8 +361,15 @@ export default function MermaidDiagram({
       }}
     >
       <Box
-        ref={containerRef}
+        role="region"
+        aria-label={t('diagram.viewport')}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        onLostPointerCapture={handlePointerEnd}
         sx={{
+          position: 'relative',
           display: 'flex',
           width: 'auto',
           height: '100%',
@@ -187,6 +381,9 @@ export default function MermaidDiagram({
           alignItems: 'center',
           justifyContent: 'center',
           overflow: 'hidden',
+          touchAction: 'none',
+          userSelect: 'none',
+          cursor: isDragging ? 'grabbing' : 'grab',
           p: 2,
           bgcolor: 'background.paper',
           backgroundImage:
@@ -195,16 +392,118 @@ export default function MermaidDiagram({
           boxShadow:
             'inset 0 0 0 1px rgba(190, 216, 239, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
           borderRadius: 1,
-          '& svg': {
-            display: 'block',
-            width: 'auto',
-            height: 'auto',
-            maxWidth: '100%',
-            maxHeight: '100%',
-            flex: '0 1 auto',
+          '&:hover .mermaid-zoom-controls, &:focus-within .mermaid-zoom-controls': {
+            opacity: 1,
+            pointerEvents: 'auto',
           },
         }}
-      />
+      >
+        <Box
+          sx={{
+            position: 'absolute',
+            inset: '16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transformOrigin: 'center center',
+            transition: isDragging ? 'none' : 'transform 120ms ease-out',
+            willChange: 'transform',
+            pointerEvents: 'none',
+          }}
+        >
+          <Box
+            ref={containerRef}
+            sx={{
+              display: 'flex',
+              width: '100%',
+              height: '100%',
+              minWidth: 0,
+              minHeight: 0,
+              alignItems: 'center',
+              justifyContent: 'center',
+              '& svg': {
+                display: 'block',
+                width: 'auto',
+                height: 'auto',
+                maxWidth: '100%',
+                maxHeight: '100%',
+                flex: '0 1 auto',
+              },
+            }}
+          />
+        </Box>
+
+        <Box
+          className="mermaid-zoom-controls"
+          data-mermaid-controls="true"
+          onPointerDown={(event) => event.stopPropagation()}
+          sx={{
+            position: 'absolute',
+            top: 12,
+            right: 12,
+            zIndex: 2,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.25,
+            p: 0.5,
+            border: '1px solid rgba(190, 216, 239, 0.24)',
+            borderRadius: 2,
+            bgcolor: 'rgba(7, 23, 42, 0.48)',
+            backdropFilter: 'blur(8px)',
+            opacity: 0,
+            pointerEvents: 'none',
+            transition: 'opacity 140ms ease',
+          }}
+        >
+          <Tooltip title={t('diagram.zoomIn')} placement="bottom">
+            <span>
+              <IconButton
+                size="small"
+                aria-label={t('diagram.zoomIn')}
+                onClick={handleZoomIn}
+                disabled={zoom >= MAX_ZOOM}
+                sx={{
+                  color: '#d8e9f7',
+                  '&.Mui-disabled': { color: 'rgba(216, 233, 247, 0.35)' },
+                }}
+              >
+                <ZoomInOutlinedIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
+          <Tooltip title={t('diagram.zoomOut')} placement="bottom">
+            <span>
+              <IconButton
+                size="small"
+                aria-label={t('diagram.zoomOut')}
+                onClick={handleZoomOut}
+                disabled={zoom <= MIN_ZOOM}
+                sx={{
+                  color: '#d8e9f7',
+                  '&.Mui-disabled': { color: 'rgba(216, 233, 247, 0.35)' },
+                }}
+              >
+                <ZoomOutOutlinedIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
+          <Tooltip title={t('diagram.resetView')} placement="bottom">
+            <IconButton
+              size="small"
+              aria-label={t('diagram.resetViewAria')}
+              onClick={handleResetView}
+              disabled={zoom === 1 && pan.x === 0 && pan.y === 0}
+              sx={{
+                color: '#d8e9f7',
+                '&.Mui-disabled': { color: 'rgba(216, 233, 247, 0.35)' },
+              }}
+            >
+              <CenterFocusStrongOutlinedIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Box>
+      </Box>
     </Box>
   );
 }

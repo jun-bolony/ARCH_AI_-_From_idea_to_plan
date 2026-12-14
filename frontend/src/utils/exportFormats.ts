@@ -1,4 +1,4 @@
-// v0.18.20: emit top-to-bottom Mermaid flowcharts for square diagram previews.
+// v0.18.23: connect semantic diagram nodes directly to the project root.
 // Pure formatting helpers for exporting chat sessions and parsed plans
 // to working artifacts (Markdown, JSON, README, Mermaid diagram).
 //
@@ -126,19 +126,29 @@ export function planToReadme(plan: ProjectPlan): string {
   return planToMarkdown(plan, 1);
 }
 
-// Renders the plan as a top-to-bottom Mermaid flowchart suited to a square
-// viewport. The root node is labelled with the AI-generated plan title and links to every stack
-// area; each area links to its options. Sections are linked from a
-// shared "Sections" node.
+// Renders the plan as a top-to-bottom Mermaid architecture graph.
+// Every real stack area and plan section connects directly to the project
+// root. Stack options remain connected to their owning area, so the diagram
+// has fewer artificial levels and keeps its semantic relationships clear.
 export function planToMermaid(plan: ProjectPlan): string {
   const lines: string[] = [
+    '---',
+    'config:',
+    '  layout: elk',
+    '---',
     'flowchart TB',
     `  root["${escapeMermaidLabel(plan.title)}"]`,
   ];
 
+  // Connect each semantic stack area directly to the project root.
+  // Its options remain one level below the area, preserving the original
+  // parent-child relationships without introducing artificial group nodes.
   plan.stack.forEach((area, areaIndex) => {
     const areaId = `area${areaIndex}`;
-    lines.push(`  root --> ${areaId}["${escapeMermaidLabel(area.area)}"]`);
+    lines.push(
+      `  root --> ${areaId}["${escapeMermaidLabel(area.area)}"]`,
+    );
+
     area.options.forEach((option, optionIndex) => {
       const optionId = `area${areaIndex}opt${optionIndex}`;
       lines.push(
@@ -147,15 +157,14 @@ export function planToMermaid(plan: ProjectPlan): string {
     });
   });
 
-  if (plan.sections.length > 0) {
-    lines.push('  root --> sections["Sections"]');
-    plan.sections.forEach((section, sectionIndex) => {
-      const sectionId = `section${sectionIndex}`;
-      lines.push(
-        `  sections --> ${sectionId}["${escapeMermaidLabel(section.title)}"]`,
-      );
-    });
-  }
+  // Sections are also connected directly to the root because they are
+  // independent plan deliverables rather than children of a synthetic node.
+  plan.sections.forEach((section, sectionIndex) => {
+    const sectionId = `section${sectionIndex}`;
+    lines.push(
+      `  root --> ${sectionId}["${escapeMermaidLabel(section.title)}"]`,
+    );
+  });
 
   return lines.join('\n') + '\n';
 }

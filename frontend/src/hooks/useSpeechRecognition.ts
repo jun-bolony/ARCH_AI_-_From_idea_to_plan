@@ -25,9 +25,8 @@
 //     call and then reused for the lifetime of the component.
 //   - continuous + interimResults are both enabled, so the user can
 //     dictate a long idea without pauses and see text appear live.
-//   - The recognition language defaults to navigator.language, which
-//     is correct for the current pre-i18n state of the app; when i18n
-//     lands, the host can pass options.lang explicitly.
+//   - The recognition language defaults to navigator.language. The host
+//     component passes the selected application language when available.
 //   - On unmount the instance is aborted so the microphone indicator
 //     does not linger after the page is left.
 //
@@ -37,8 +36,9 @@
 //   - 'network' -> surfaced as "Speech recognition network error.".
 //   - 'no-speech' -> swallowed (this is a normal idle timeout).
 //   - 'aborted' -> swallowed (normal teardown).
-//   - anything else -> surfaced verbatim.
+//   - anything else -> surfaced with a localised generic error message.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { TranslateFunction } from '../context/LanguageContext';
 
 interface SpeechRecognitionAlternative {
   transcript: string;
@@ -97,6 +97,7 @@ export interface UseSpeechRecognitionOptions {
   onResult?: (text: string, isFinal: boolean) => void;
   // Called when the recognition engine surfaces a user-facing error.
   onError?: (message: string) => void;
+  t: TranslateFunction;
 }
 
 export interface UseSpeechRecognitionResult {
@@ -116,9 +117,9 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 }
 
 export function useSpeechRecognition(
-  options: UseSpeechRecognitionOptions = {},
+  options: UseSpeechRecognitionOptions,
 ): UseSpeechRecognitionResult {
-  const { lang, onResult, onError } = options;
+  const { lang, onResult, onError, t } = options;
 
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
@@ -128,6 +129,7 @@ export function useSpeechRecognition(
   // calls into the most recent handler without being recreated.
   const onResultRef = useRef(onResult);
   const onErrorRef = useRef(onError);
+  const tRef = useRef(t);
 
   useEffect(() => {
     onResultRef.current = onResult;
@@ -136,6 +138,10 @@ export function useSpeechRecognition(
   useEffect(() => {
     onErrorRef.current = onError;
   }, [onError]);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const isSupported = getSpeechRecognitionCtor() !== null;
 
@@ -184,14 +190,14 @@ export function useSpeechRecognition(
           event.error === 'not-allowed' ||
           event.error === 'service-not-allowed'
         ) {
-          onErrorRef.current?.('Microphone access was denied.');
+          onErrorRef.current?.(tRef.current('errors.microphoneDenied'));
           return;
         }
         if (event.error === 'network') {
-          onErrorRef.current?.('Speech recognition network error.');
+          onErrorRef.current?.(tRef.current('errors.speechNetwork'));
           return;
         }
-        onErrorRef.current?.(`Speech recognition error: ${event.error}`);
+        onErrorRef.current?.(tRef.current('errors.speechError', { error: event.error }));
       };
 
       recognition.onend = () => {

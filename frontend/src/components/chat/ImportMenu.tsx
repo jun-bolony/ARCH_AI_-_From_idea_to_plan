@@ -41,6 +41,7 @@ import {
   parseSessionMarkdown,
 } from '../../utils/importFormats';
 import type { ImportResult } from '../../utils/importFormats';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface ImportMenuProps {
   disabled?: boolean;
@@ -53,6 +54,7 @@ export default function ImportMenu({
   onImport,
   onImportError,
 }: ImportMenuProps) {
+  const { t } = useLanguage();
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const open = Boolean(anchorEl);
 
@@ -69,7 +71,7 @@ export default function ImportMenu({
     try {
       const picked = await openTextFile('.json,application/json', [
         {
-          description: 'JSON session backup',
+          description: t('importExport.jsonBackupDescription'),
           accept: { 'application/json': ['.json'] },
         },
       ]);
@@ -78,14 +80,14 @@ export default function ImportMenu({
       }
       const result = parseSessionJson(picked.text);
       if (!result) {
-        onImportError('Failed to parse the selected JSON session file.');
+        onImportError(t('importExport.failedParseJson'));
         return;
       }
       onImport(result);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[Import Error]', err);
-      onImportError('Failed to read the selected file.');
+      onImportError(t('importExport.failedReadFile'));
     }
   };
 
@@ -94,7 +96,7 @@ export default function ImportMenu({
     try {
       const picked = await openTextFile('.md,text/markdown', [
         {
-          description: 'Markdown session export',
+          description: t('importExport.markdownExportDescription'),
           accept: { 'text/markdown': ['.md'] },
         },
       ]);
@@ -103,25 +105,25 @@ export default function ImportMenu({
       }
       const result = parseSessionMarkdown(picked.text);
       if (!result) {
-        onImportError('Failed to parse the selected Markdown session file.');
+        onImportError(t('importExport.failedParseMarkdown'));
         return;
       }
       onImport(result);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[Import Error]', err);
-      onImportError('Failed to read the selected file.');
+      onImportError(t('importExport.failedReadFile'));
     }
   };
 
   return (
     <>
-      <Tooltip title="Import session">
+      <Tooltip title={t('importExport.importSession')}>
         <span>
           <IconButton
             size="small"
             onClick={handleOpen}
-            aria-label="Import session"
+            aria-label={t('importExport.importSession')}
             aria-haspopup="true"
             aria-expanded={open ? 'true' : undefined}
             disabled={disabled}
@@ -135,13 +137,13 @@ export default function ImportMenu({
           <ListItemIcon>
             <DataObjectOutlinedIcon fontSize="small" />
           </ListItemIcon>
-          <ListItemText>Import session (.json)</ListItemText>
+          <ListItemText>{t('importExport.importJson')}</ListItemText>
         </MenuItem>
         <MenuItem onClick={handleImportMarkdown}>
           <ListItemIcon>
             <DescriptionOutlinedIcon fontSize="small" />
           </ListItemIcon>
-          <ListItemText>Import session (.md)</ListItemText>
+          <ListItemText>{t('importExport.importMarkdown')}</ListItemText>
         </MenuItem>
       </Menu>
     </>

@@ -96,6 +96,7 @@ import type {
 import { DEFAULT_FILTERS } from '../../utils/chatFilters';
 import { getModelLabel } from '../../pages/chatPageHelpers';
 import { glassBackdropSx } from '../../styles/glass';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface FilterSidebarProps {
   open: boolean;
@@ -186,6 +187,7 @@ function FilterSidebar({
   tokenMarks,
   latencyMarks,
 }: FilterSidebarProps) {
+  const { t } = useLanguage();
   const handleFeedbackChange = (value: FeedbackFilter): void => {
     onChange({ ...filters, feedback: value });
   };
@@ -304,11 +306,11 @@ function FilterSidebar({
             p: 2,
           }}
         >
-          <Typography variant="h6">Filters</Typography>
+          <Typography variant="h6">{t('filters.title')}</Typography>
           <IconButton
             size="small"
             onClick={onClose}
-            aria-label="Close filters"
+            aria-label={t('filters.close')}
           >
             <CloseIcon fontSize="small" />
           </IconButton>
@@ -335,7 +337,7 @@ function FilterSidebar({
         >
           <Box>
             <Typography variant="subtitle2" sx={FILTER_SECTION_TITLE_SX}>
-              Feedback
+              {t('filters.feedback')}
             </Typography>
             <RadioGroup
               sx={{ width: '100%', minWidth: 0 }}
@@ -348,25 +350,25 @@ function FilterSidebar({
                 sx={FILTER_OPTION_SX}
                 value="any"
                 control={<Radio size="small" />}
-                label="Any"
+                label={t('filters.any')}
               />
               <FormControlLabel
                 sx={FILTER_OPTION_SX}
                 value="liked"
                 control={<Radio size="small" />}
-                label="Liked"
+                label={t('filters.liked')}
               />
               <FormControlLabel
                 sx={FILTER_OPTION_SX}
                 value="disliked"
                 control={<Radio size="small" />}
-                label="Disliked"
+                label={t('filters.disliked')}
               />
               <FormControlLabel
                 sx={FILTER_OPTION_SX}
                 value="unrated"
                 control={<Radio size="small" />}
-                label="Unrated"
+                label={t('filters.unrated')}
               />
             </RadioGroup>
           </Box>
@@ -375,7 +377,7 @@ function FilterSidebar({
 
           <Box>
             <Typography variant="subtitle2" sx={FILTER_SECTION_TITLE_SX}>
-              Kind
+              {t('filters.kind')}
             </Typography>
             <RadioGroup
               sx={{ width: '100%', minWidth: 0 }}
@@ -388,19 +390,19 @@ function FilterSidebar({
                 sx={FILTER_OPTION_SX}
                 value="any"
                 control={<Radio size="small" />}
-                label="Any"
+                label={t('filters.any')}
               />
               <FormControlLabel
                 sx={FILTER_OPTION_SX}
                 value="plan"
                 control={<Radio size="small" />}
-                label="Plan"
+                label={t('filters.plan')}
               />
               <FormControlLabel
                 sx={FILTER_OPTION_SX}
                 value="answer"
                 control={<Radio size="small" />}
-                label="Answer"
+                label={t('filters.answer')}
               />
             </RadioGroup>
           </Box>
@@ -409,7 +411,7 @@ function FilterSidebar({
 
           <Box>
             <Typography variant="subtitle2" sx={FILTER_SECTION_TITLE_SX}>
-              Mode
+              {t('filters.mode')}
             </Typography>
             <RadioGroup
               sx={{ width: '100%', minWidth: 0 }}
@@ -422,19 +424,19 @@ function FilterSidebar({
                 sx={FILTER_OPTION_SX}
                 value="any"
                 control={<Radio size="small" />}
-                label="Any"
+                label={t('filters.any')}
               />
               <FormControlLabel
                 sx={FILTER_OPTION_SX}
                 value="single"
                 control={<Radio size="small" />}
-                label="Single model"
+                label={t('filters.singleModel')}
               />
               <FormControlLabel
                 sx={FILTER_OPTION_SX}
                 value="compare"
                 control={<Radio size="small" />}
-                label="Compare pair"
+                label={t('filters.comparePair')}
               />
             </RadioGroup>
           </Box>
@@ -443,7 +445,7 @@ function FilterSidebar({
 
           <Box>
             <Typography variant="subtitle2" sx={FILTER_SECTION_TITLE_SX}>
-              Integrity
+              {t('filters.integrity')}
             </Typography>
             <RadioGroup
               sx={{ width: '100%', minWidth: 0 }}
@@ -456,7 +458,7 @@ function FilterSidebar({
                 sx={FILTER_OPTION_SX}
                 value="any"
                 control={<Radio size="small" />}
-                label="All"
+                label={t('filters.all')}
               />
               <FormControlLabel
                 sx={FILTER_OPTION_SX}
@@ -467,16 +469,16 @@ function FilterSidebar({
                     component="span"
                     sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
                   >
-                    Complete
+                    {t('filters.complete')}
                     <Tooltip
-                      title="A turn with a user question and at least one assistant reply."
+                      title={t('filters.completeDescription')}
                       placement="right"
                       arrow
                     >
                       <Box
                         component="span"
                         role="img"
-                        aria-label="About complete turns"
+                        aria-label={t('filters.aboutComplete')}
                         sx={{
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -499,16 +501,16 @@ function FilterSidebar({
                     component="span"
                     sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
                   >
-                    Orphaned
+                    {t('filters.orphaned')}
                     <Tooltip
-                      title="A user request without a reply, or a reply whose user request no longer exists."
+                      title={t('filters.orphanedDescription')}
                       placement="right"
                       arrow
                     >
                       <Box
                         component="span"
                         role="img"
-                        aria-label="About orphaned turns"
+                        aria-label={t('filters.aboutOrphaned')}
                         sx={{
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -529,11 +531,11 @@ function FilterSidebar({
 
           <Box>
             <Typography variant="subtitle2" sx={FILTER_SECTION_TITLE_SX}>
-              Models
+              {t('filters.models')}
             </Typography>
             {availableModels.length === 0 ? (
               <Typography variant="body2" color="text.secondary">
-                No models in this session yet.
+                {t('filters.noModels')}
               </Typography>
             ) : (
               <FormGroup sx={{ width: '100%', minWidth: 0 }}>
@@ -559,7 +561,7 @@ function FilterSidebar({
 
           <Box sx={RANGE_CONTROL_SX}>
             <RangeFilterControl
-              label="Total tokens per turn"
+              label={t('filters.totalTokensPerTurn')}
               boundMin={0}
               boundMax={tokenBoundMax}
               minValue={filters.minTokens}
@@ -573,7 +575,7 @@ function FilterSidebar({
 
           <Box sx={RANGE_CONTROL_SX}>
             <RangeFilterControl
-              label="Max latency per turn (ms)"
+              label={t('filters.maxLatencyPerTurn')}
               boundMin={0}
               boundMax={latencyBoundMax}
               minValue={filters.minLatency}
@@ -597,7 +599,7 @@ function FilterSidebar({
           }}
         >
           <Typography variant="caption" color="text.secondary">
-            {resultCount} / {totalCount} turns
+            {resultCount} / {totalCount} {t('filters.turns')}
           </Typography>
           <Button
             size="small"
@@ -605,7 +607,7 @@ function FilterSidebar({
             startIcon={<RestartAltIcon />}
             onClick={handleReset}
           >
-            Reset
+            {t('filters.reset')}
           </Button>
         </Box>
       </Box>

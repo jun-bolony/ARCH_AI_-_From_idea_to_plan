@@ -3,12 +3,14 @@
 // counter so the user understands that the delay is expected.
 import { Box, LinearProgress, Typography } from '@mui/material';
 import type { ReactNode } from 'react';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface WakeUpScreenProps {
   elapsedSeconds: number;
 }
 
 function WakeUpScreen({ elapsedSeconds }: WakeUpScreenProps): ReactNode {
+  const { t } = useLanguage();
   return (
     <Box
       sx={{
@@ -32,15 +34,14 @@ function WakeUpScreen({ elapsedSeconds }: WakeUpScreenProps): ReactNode {
         }}
       >
         <Typography variant="h6" component="h2" sx={{ fontWeight: 600 }}>
-          Waking up the backend...
+          {t('wakeUp.title')}
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          The server is starting. This usually takes a few seconds on the
-          first request after a period of inactivity.
+          {t('wakeUp.description')}
         </Typography>
         <LinearProgress variant="indeterminate" />
         <Typography variant="caption" color="text.secondary">
-          Waiting: {elapsedSeconds}s
+          {t('wakeUp.waiting', { seconds: elapsedSeconds })}
         </Typography>
       </Box>
     </Box>

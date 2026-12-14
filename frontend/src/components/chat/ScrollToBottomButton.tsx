@@ -12,6 +12,7 @@
 import { Fab, Tooltip } from '@mui/material';
 import KeyboardDoubleArrowDownIcon from '@mui/icons-material/KeyboardDoubleArrowDown';
 import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../../styles/glass';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface ScrollToBottomButtonProps {
   visible: boolean;
@@ -22,16 +23,17 @@ export default function ScrollToBottomButton({
   visible,
   onClick,
 }: ScrollToBottomButtonProps) {
+  const { t } = useLanguage();
   if (!visible) {
     return null;
   }
 
   return (
-    <Tooltip title="Scroll to bottom" placement="left">
+    <Tooltip title={t('chat.scrollToBottom')} placement="left">
       <Fab
         size="small"
         onClick={onClick}
-        aria-label="Scroll to bottom"
+        aria-label={t('chat.scrollToBottom')}
         sx={{
           position: 'absolute',
           right: 75,

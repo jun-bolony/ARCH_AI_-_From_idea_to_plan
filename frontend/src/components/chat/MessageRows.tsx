@@ -96,6 +96,7 @@ import { computePlanHighlights } from '../../utils/diffHighlights';
 import type { PlanHighlights } from '../../utils/diffHighlights';
 import type { MessageFeedback, ProjectPlan } from '../../types/chat';
 import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../../styles/glass';
+import { useLanguage } from '../../context/LanguageContext';
 
 type CardExpansionMode = 'vertical' | 'horizontal';
 type ToggleCardHandler = (id: string, mode?: CardExpansionMode) => void;
@@ -156,6 +157,7 @@ export const MessageSideContent = memo(function MessageSideContent({
   matchCount,
   planAlignment = 'center',
 }: MessageSideContentProps): ReactNode {
+  const { t } = useLanguage();
   const { message, parsed } = side;
   const isUserMessage = message.role === 'user';
   const isHorizontalExpanded = horizontalExpandedIds.has(message.id);
@@ -232,7 +234,7 @@ export const MessageSideContent = memo(function MessageSideContent({
             slotProps={{
               input: { disableUnderline: true },
               htmlInput: {
-                'aria-label': 'Edit message',
+                'aria-label': t('chat.editMessage'),
                 style: { whiteSpace: 'pre-wrap' },
               },
             }}
@@ -246,7 +248,7 @@ export const MessageSideContent = memo(function MessageSideContent({
             }}
           >
             <Button size="small" onClick={handleCancelEdit}>
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button
               size="small"
@@ -254,7 +256,7 @@ export const MessageSideContent = memo(function MessageSideContent({
               onClick={handleSubmitEdit}
               disabled={anyStreaming || editValue.trim().length === 0}
             >
-              Send
+              {t('common.send')}
             </Button>
           </Box>
         </Paper>
@@ -374,7 +376,7 @@ export const MessageSideContent = memo(function MessageSideContent({
           size="small"
           checked={selected}
           onChange={() => onToggleSelected(message.id)}
-          slotProps={{ input: { 'aria-label': 'Select message' } }}
+          slotProps={{ input: { 'aria-label': t('chat.selectMessage') } }}
           sx={{ mt: 0.5, ml: -0.5 }}
         />
       ) : null}
@@ -401,7 +403,7 @@ export const MessageSideContent = memo(function MessageSideContent({
               size="small"
               variant="outlined"
               color="primary"
-              label={getModelLabel(message.modelId)}
+              label={message.modelId ? getModelLabel(message.modelId) : t('chat.assistant')}
               sx={{
                 color: '#dceeff',
                 backgroundColor: `rgba(5, 32, 60, ${GLASS_SURFACE_OPACITY})`,
@@ -529,11 +531,11 @@ export const MessageSideContent = memo(function MessageSideContent({
             }}
           >
             {showCopyRequestButton ? (
-              <Tooltip title="Copy request">
+              <Tooltip title={t('chat.copyRequest')}>
                 <IconButton
                   size="small"
                   onClick={() => onCopy(message.id)}
-                  aria-label="Copy request"
+                  aria-label={t('chat.copyRequest')}
                   sx={{ ...compactUserActionButtonSx, color: 'inherit' }}
                 >
                   <ContentCopyOutlinedIcon fontSize="small" />
@@ -544,8 +546,8 @@ export const MessageSideContent = memo(function MessageSideContent({
               <Tooltip
                 title={
                   anyStreaming
-                    ? 'Wait for the current response'
-                    : 'Generate response'
+                    ? t('chat.waitForResponse')
+                    : t('chat.generateResponse')
                 }
               >
                 <span>
@@ -553,7 +555,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                     size="small"
                     onClick={() => onRetryOrphanedUser(message.id)}
                     disabled={anyStreaming}
-                    aria-label="Generate response"
+                    aria-label={t('chat.generateResponse')}
                     sx={{ ...compactUserActionButtonSx, color: 'inherit' }}
                   >
                     <RefreshOutlinedIcon fontSize="small" />
@@ -564,7 +566,7 @@ export const MessageSideContent = memo(function MessageSideContent({
             {showEditButton ? (
               <Tooltip
                 title={
-                  anyStreaming ? 'Wait for the current response' : 'Edit message'
+                  anyStreaming ? t('chat.waitForResponse') : t('chat.editMessage')
                 }
               >
                 <span>
@@ -572,7 +574,7 @@ export const MessageSideContent = memo(function MessageSideContent({
                     size="small"
                     onClick={handleStartEdit}
                     disabled={anyStreaming}
-                    aria-label="Edit message"
+                    aria-label={t('chat.editMessage')}
                     sx={{ ...compactUserActionButtonSx, color: 'inherit' }}
                   >
                     <EditOutlinedIcon fontSize="small" />
@@ -581,11 +583,11 @@ export const MessageSideContent = memo(function MessageSideContent({
               </Tooltip>
             ) : null}
             {showUserDeleteButton ? (
-              <Tooltip title="Delete message">
+              <Tooltip title={t('chat.deleteMessage')}>
                 <IconButton
                   size="small"
                   onClick={() => onDelete(message.id)}
-                  aria-label="Delete message"
+                  aria-label={t('chat.deleteMessage')}
                   sx={{ ...compactUserActionButtonSx, color: 'inherit' }}
                 >
                   <DeleteOutlinedIcon fontSize="small" />
@@ -737,6 +739,7 @@ export const ComparePairRow = memo(function ComparePairRow({
   leftMatchCount,
   rightMatchCount,
 }: ComparePairRowProps): ReactNode {
+  const { t } = useLanguage();
   const pairReady = !left.message.isStreaming && !right.message.isStreaming;
 
   const pairId =
@@ -782,14 +785,14 @@ export const ComparePairRow = memo(function ComparePairRow({
           flexWrap: 'wrap',
         }}
       >
-        <Tooltip title="Diff mode" arrow>
+        <Tooltip title={t('chat.diffMode')} arrow>
           <span>
             <IconButton
               size="small"
               color={diffModeEnabled ? 'primary' : 'default'}
               onClick={handleDiffToggle}
               disabled={!pairReady || !pairId}
-              aria-label="Toggle diff mode"
+              aria-label={t('chat.toggleDiffMode')}
               aria-pressed={diffModeEnabled}
             >
               <DifferenceOutlinedIcon />

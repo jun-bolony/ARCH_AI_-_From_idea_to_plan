@@ -85,6 +85,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, SyntheticEvent } from 'react';
 import { Box, Slider, TextField, Typography } from '@mui/material';
+import { useLanguage } from '../../context/LanguageContext';
 
 // A single request mark on the histogram. One entry per conversation
 // turn that carries the relevant numeric metric. The 'active' flag is
@@ -163,6 +164,7 @@ function RangeFilterControl({
   marks,
   formatValue,
 }: RangeFilterControlProps) {
+  const { t } = useLanguage();
   // Local slider position during drag. Initialized from the parent
   // value and re-synced whenever the parent value changes (for
   // example, when the user presses Reset in the sidebar footer). The
@@ -312,7 +314,7 @@ function RangeFilterControl({
         <TextField
           size="small"
           type="number"
-          label="Min"
+          label={t('filters.minimum')}
           value={displayMin}
           onChange={handleMinFieldChange}
           slotProps={{ htmlInput: { min: boundMin, max: boundMax } }}
@@ -321,7 +323,7 @@ function RangeFilterControl({
         <TextField
           size="small"
           type="number"
-          label="Max"
+          label={t('filters.maximum')}
           value={displayMax}
           onChange={handleMaxFieldChange}
           slotProps={{ htmlInput: { min: boundMin, max: boundMax } }}
@@ -404,7 +406,7 @@ function RangeFilterControl({
             valueLabelDisplay="auto"
             valueLabelFormat={format}
             getAriaLabel={(index) =>
-              index === 0 ? `${label} minimum` : `${label} maximum`
+              index === 0 ? `${label} ${t('filters.minimum').toLowerCase()}` : `${label} ${t('filters.maximum').toLowerCase()}`
             }
           />
         </Box>

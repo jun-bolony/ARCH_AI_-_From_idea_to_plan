@@ -42,6 +42,7 @@ import {
   PROMPT_TEMPLATES,
   getTemplateById,
 } from '../../constants/promptTemplates';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface SystemPromptViewerProps {
   open: boolean;
@@ -58,6 +59,7 @@ function SystemPromptViewer({
   templateId,
   onApply,
 }: SystemPromptViewerProps) {
+  const { t } = useLanguage();
   const [draftPrompt, setDraftPrompt] = useState<string>(prompt);
   const [draftTemplateId, setDraftTemplateId] = useState<string>(templateId);
 
@@ -123,12 +125,10 @@ function SystemPromptViewer({
         id="system-prompt-dialog-title"
         sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}
       >
-        System Prompt
+        {t('systemPrompt.title')}
         <Tooltip
           title={
-            'The system prompt is sent at the beginning of every request. ' +
-            'Pick a template or edit the text directly, then click Apply. ' +
-            'Settings are stored only in this browser.'
+            t('systemPrompt.information')
           }
           placement="right"
           arrow
@@ -136,7 +136,7 @@ function SystemPromptViewer({
           <IconButton
             size="small"
             color="info"
-            aria-label="System prompt information"
+            aria-label={t('systemPrompt.informationAria')}
           >
             <InfoOutlinedIcon fontSize="small" />
           </IconButton>
@@ -172,17 +172,17 @@ function SystemPromptViewer({
               flexShrink: 0,
             }}
           >
-            <InputLabel id="prompt-template-select-label">Template</InputLabel>
+            <InputLabel id="prompt-template-select-label">{t('systemPrompt.template')}</InputLabel>
             <Select
               labelId="prompt-template-select-label"
               id="prompt-template-select"
               value={draftTemplateId}
-              label="Template"
+              label={t('systemPrompt.template')}
               onChange={handleTemplateChange}
             >
               {PROMPT_TEMPLATES.map((template) => (
                 <MenuItem key={template.id} value={template.id}>
-                  {template.label}
+                  {t(`systemPrompt.templates.${template.id}.label`)}
                 </MenuItem>
               ))}
             </Select>
@@ -193,7 +193,7 @@ function SystemPromptViewer({
             color="text.secondary"
             sx={{ flex: 1, textAlign: 'left' }}
           >
-            {getTemplateById(draftTemplateId).description}
+            {t(`systemPrompt.templates.${draftTemplateId}.description`)}
           </Typography>
         </Stack>
 
@@ -234,7 +234,7 @@ function SystemPromptViewer({
             },
           }}
           slotProps={{
-            htmlInput: { 'aria-label': 'System prompt' },
+            htmlInput: { 'aria-label': t('systemPrompt.title') },
             input: {
               sx: {
                 fontFamily:
@@ -247,8 +247,8 @@ function SystemPromptViewer({
           error={isPromptEmpty}
           helperText={
             isPromptEmpty
-              ? 'The prompt cannot be empty.'
-              : 'Edits take effect on your next message.'
+              ? t('systemPrompt.emptyError')
+              : t('systemPrompt.helperText')
           }
         />
       </DialogContent>
@@ -267,16 +267,16 @@ function SystemPromptViewer({
           startIcon={<RestartAltIcon />}
           color="inherit"
         >
-          Reset to default prompt
+          {t('systemPrompt.resetToDefault')}
         </Button>
         <Stack direction="row" spacing={1}>
-          <Button onClick={handleClose}>Cancel</Button>
+          <Button onClick={handleClose}>{t('common.cancel')}</Button>
           <Button
             onClick={handleApply}
             variant="contained"
             disabled={isPromptEmpty}
           >
-            Apply
+            {t('common.apply')}
           </Button>
         </Stack>
       </DialogActions>

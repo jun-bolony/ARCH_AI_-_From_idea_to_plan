@@ -15,11 +15,12 @@
 //     assistant answers is owned by the parent in MessageRows so that
 //     MessageMetricsBar stays inside the same bounds as the Paper.
 import { memo } from 'react';
-import { Box, Paper } from '@mui/material';
+import { Box, LinearProgress, Paper, Typography } from '@mui/material';
 import HighlightedText from './HighlightedText';
 import MarkdownContent from './MarkdownContent';
 import type { UIMessage } from '../../types/chat';
 import { GLASS_SURFACE_OPACITY, glassBackdropSx } from '../../styles/glass';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface ChatMessageProps {
   message: UIMessage;
@@ -27,6 +28,7 @@ interface ChatMessageProps {
 }
 
 function ChatMessageComponent({ message, query }: ChatMessageProps) {
+  const { t } = useLanguage();
   const isUser = message.role === 'user';
   const hasQuery = Boolean(query && query.trim());
 
@@ -85,7 +87,32 @@ function ChatMessageComponent({ message, query }: ChatMessageProps) {
           />
         )}
 
-        {message.isStreaming && (
+        {message.isStreaming && !isUser && message.content.trim().length === 0 ? (
+          <Box
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+            sx={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 1,
+              width: '100%',
+              py: 0.25,
+            }}
+          >
+            <Typography variant="body2" color="text.secondary">
+              {t('chat.generatingResponse')}
+            </Typography>
+            <LinearProgress
+              variant="indeterminate"
+              aria-label={t('chat.generatingResponse')}
+              sx={{
+                height: 4,
+                borderRadius: 999,
+              }}
+            />
+          </Box>
+        ) : message.isStreaming && message.content.trim().length > 0 ? (
           <Box
             component="span"
             aria-hidden="true"
@@ -103,7 +130,7 @@ function ChatMessageComponent({ message, query }: ChatMessageProps) {
               },
             }}
           />
-        )}
+        ) : null}
       </Paper>
     </Box>
   );

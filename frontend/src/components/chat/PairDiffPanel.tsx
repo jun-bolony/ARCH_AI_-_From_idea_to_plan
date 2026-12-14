@@ -16,6 +16,7 @@ import type { ReactNode } from 'react';
 import { computeSideStats } from '../../utils/diffHighlights';
 import { formatLatency, getModelLabel } from '../../pages/chatPageHelpers';
 import type { RenderedMessage } from '../../pages/chatPageHelpers';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface PairDiffPanelProps {
   left: RenderedMessage;
@@ -37,11 +38,14 @@ function formatCount(value: number | undefined): string {
   return value.toLocaleString();
 }
 
-function formatThroughput(value: number | undefined): string {
+function formatThroughput(
+  value: number | undefined,
+  t: (key: string) => string,
+): string {
   if (value === undefined || !Number.isFinite(value)) {
     return '-';
   }
-  return `${value.toLocaleString()} tok/s`;
+  return `${value.toLocaleString()} ${t('metrics.tokensPerSecond')}`;
 }
 
 // Builds a compact delta string. When `lowerIsBetter` is true the
@@ -51,6 +55,7 @@ function buildDelta(
   left: number | undefined,
   right: number | undefined,
   lowerIsBetter: boolean,
+  t: (key: string, params?: Record<string, string | number>) => string,
 ): string {
   if (left === undefined || right === undefined) {
     return '-';
@@ -61,38 +66,39 @@ function buildDelta(
   const diff = Math.abs(left - right);
   if (lowerIsBetter) {
     const winner = left < right ? 'A' : 'B';
-    return `${winner} faster by ${diff.toLocaleString()}`;
+    return t('metrics.fasterBy', { side: winner, count: diff.toLocaleString() });
   }
   const winner = left > right ? 'A' : 'B';
-  return `${winner} +${diff.toLocaleString()}`;
+  return t('metrics.positiveDelta', { side: winner, count: diff.toLocaleString() });
 }
 
 export default function PairDiffPanel({
   left,
   right,
 }: PairDiffPanelProps): ReactNode {
+  const { t } = useLanguage();
   const leftStats = computeSideStats(left.message);
   const rightStats = computeSideStats(right.message);
 
-  const leftLabel = getModelLabel(left.message.modelId);
-  const rightLabel = getModelLabel(right.message.modelId);
+  const leftLabel = left.message.modelId ? getModelLabel(left.message.modelId) : t('chat.assistant');
+  const rightLabel = right.message.modelId ? getModelLabel(right.message.modelId) : t('chat.assistant');
 
   const rows: StatRow[] = [
     {
-      label: 'Characters',
+      label: t('metrics.characters'),
       leftValue: formatCount(leftStats.charCount),
       rightValue: formatCount(rightStats.charCount),
-      delta: buildDelta(leftStats.charCount, rightStats.charCount, false),
+      delta: buildDelta(leftStats.charCount, rightStats.charCount, false, t),
     },
     {
-      label: 'Output tokens',
+      label: t('metrics.outputTokens'),
       leftValue: formatCount(leftStats.outputTokens),
       rightValue: formatCount(rightStats.outputTokens),
-      delta: buildDelta(leftStats.outputTokens, rightStats.outputTokens, false),
-      hint: 'Completion tokens only. Total tokens (prompt + completion) are shown in the metrics bar under each response.',
+      delta: buildDelta(leftStats.outputTokens, rightStats.outputTokens, false, t),
+      hint: t('metrics.outputTokensHint'),
     },
     {
-      label: 'Latency',
+      label: t('metrics.latency'),
       leftValue:
         leftStats.latencyMs !== undefined
           ? formatLatency(leftStats.latencyMs)
@@ -101,25 +107,26 @@ export default function PairDiffPanel({
         rightStats.latencyMs !== undefined
           ? formatLatency(rightStats.latencyMs)
           : '-',
-      delta: buildDelta(leftStats.latencyMs, rightStats.latencyMs, true),
+      delta: buildDelta(leftStats.latencyMs, rightStats.latencyMs, true, t),
     },
     {
-      label: 'Throughput',
-      leftValue: formatThroughput(leftStats.tokensPerSecond),
-      rightValue: formatThroughput(rightStats.tokensPerSecond),
+      label: t('metrics.throughput'),
+      leftValue: formatThroughput(leftStats.tokensPerSecond, t),
+      rightValue: formatThroughput(rightStats.tokensPerSecond, t),
       delta: buildDelta(
         leftStats.tokensPerSecond,
         rightStats.tokensPerSecond,
         false,
+        t,
       ),
-      hint: 'Output tokens divided by the client-measured latency.',
+      hint: t('metrics.throughputHint'),
     },
   ];
 
   return (
     <Paper variant="outlined" sx={{ p: 1.5, mb: 1 }}>
       <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 1 }}>
-        Diff statistics
+        {t('metrics.diffStatistics')}
       </Typography>
       <Box
         sx={{
@@ -131,10 +138,10 @@ export default function PairDiffPanel({
           alignItems: 'center',
         }}
       >
-        <Box sx={{ fontWeight: 600, color: 'text.secondary' }}>Metric</Box>
+        <Box sx={{ fontWeight: 600, color: 'text.secondary' }}>{t('metrics.metric')}</Box>
         <Box sx={{ fontWeight: 600 }}>{`A: ${leftLabel}`}</Box>
         <Box sx={{ fontWeight: 600 }}>{`B: ${rightLabel}`}</Box>
-        <Box sx={{ fontWeight: 600, color: 'text.secondary' }}>Delta</Box>
+        <Box sx={{ fontWeight: 600, color: 'text.secondary' }}>{t('metrics.delta')}</Box>
         {rows.map((row) => (
           <MetricRow key={row.label} row={row} />
         ))}

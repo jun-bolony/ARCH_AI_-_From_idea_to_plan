@@ -94,6 +94,7 @@ import {
 } from '../../utils/importFormats';
 import type { ImportResult } from '../../utils/importFormats';
 import type { UIMessage } from '../../types/chat';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface ExportMenuProps {
   messages: UIMessage[];
@@ -124,6 +125,7 @@ export default function ExportMenu({
   onImport,
   onImportError,
 }: ExportMenuProps) {
+  const { t } = useLanguage();
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const open = Boolean(anchorEl);
 
@@ -208,7 +210,7 @@ export default function ExportMenu({
     try {
       const picked = await openTextFile('.json,application/json', [
         {
-          description: 'JSON session backup',
+          description: t('importExport.jsonBackupDescription'),
           accept: { 'application/json': ['.json'] },
         },
       ]);
@@ -217,14 +219,14 @@ export default function ExportMenu({
       }
       const result = parseSessionJson(picked.text);
       if (!result) {
-        onImportError?.('Failed to parse the selected JSON session file.');
+        onImportError?.(t('importExport.failedParseJson'));
         return;
       }
       onImport?.(result);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[Import Error]', err);
-      onImportError?.('Failed to read the selected file.');
+      onImportError?.(t('importExport.failedReadFile'));
     }
   };
 
@@ -233,7 +235,7 @@ export default function ExportMenu({
     try {
       const picked = await openTextFile('.md,text/markdown', [
         {
-          description: 'Markdown session export',
+          description: t('importExport.markdownExportDescription'),
           accept: { 'text/markdown': ['.md'] },
         },
       ]);
@@ -242,14 +244,14 @@ export default function ExportMenu({
       }
       const result = parseSessionMarkdown(picked.text);
       if (!result) {
-        onImportError?.('Failed to parse the selected Markdown session file.');
+        onImportError?.(t('importExport.failedParseMarkdown'));
         return;
       }
       onImport?.(result);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[Import Error]', err);
-      onImportError?.('Failed to read the selected file.');
+      onImportError?.(t('importExport.failedReadFile'));
     }
   };
 
@@ -268,18 +270,18 @@ export default function ExportMenu({
           disabled={triggerDisabled}
           aria-haspopup="true"
           aria-expanded={open ? 'true' : undefined}
-          aria-label="Export selected messages"
+          aria-label={t('importExport.exportSelectedMessages')}
           sx={{ whiteSpace: 'nowrap' }}
         >
-          Export
+          {t('common.export')}
         </Button>
       ) : (
-        <Tooltip title="Export this message">
+        <Tooltip title={t('importExport.exportThisMessage')}>
           <span>
             <IconButton
               size="small"
               onClick={handleOpen}
-              aria-label="Export this message"
+              aria-label={t('importExport.exportThisMessage')}
               aria-haspopup="true"
               aria-expanded={open ? 'true' : undefined}
               disabled={triggerDisabled}
@@ -300,25 +302,25 @@ export default function ExportMenu({
           <ListItemIcon>
             <DescriptionOutlinedIcon fontSize="small" />
           </ListItemIcon>
-          <ListItemText>Session as Markdown</ListItemText>
+          <ListItemText>{t('importExport.sessionMarkdown')}</ListItemText>
         </MenuItem>
         <MenuItem onClick={exportSessionJson}>
           <ListItemIcon>
             <DataObjectOutlinedIcon fontSize="small" />
           </ListItemIcon>
-          <ListItemText>Session as JSON</ListItemText>
+          <ListItemText>{t('importExport.sessionJson')}</ListItemText>
         </MenuItem>
         <MenuItem onClick={exportReadme} disabled={!hasPlan}>
           <ListItemIcon>
             <ArticleOutlinedIcon fontSize="small" />
           </ListItemIcon>
-          <ListItemText>Last plan as README.md</ListItemText>
+          <ListItemText>{t('importExport.lastPlanReadme')}</ListItemText>
         </MenuItem>
         <MenuItem onClick={exportMermaid} disabled={!hasPlan}>
           <ListItemIcon>
             <AccountTreeOutlinedIcon fontSize="small" />
           </ListItemIcon>
-          <ListItemText>Last plan as Mermaid diagram</ListItemText>
+          <ListItemText>{t('importExport.lastPlanMermaid')}</ListItemText>
         </MenuItem>
         {showImportSection ? (
           <Divider component="li" />
@@ -328,7 +330,7 @@ export default function ExportMenu({
             <ListItemIcon>
               <FileUploadOutlinedIcon fontSize="small" />
             </ListItemIcon>
-            <ListItemText>Import session (.json)</ListItemText>
+            <ListItemText>{t('importExport.importJson')}</ListItemText>
           </MenuItem>
         ) : null}
         {showImportSection ? (
@@ -336,7 +338,7 @@ export default function ExportMenu({
             <ListItemIcon>
               <FileUploadOutlinedIcon fontSize="small" />
             </ListItemIcon>
-            <ListItemText>Import session (.md)</ListItemText>
+            <ListItemText>{t('importExport.importMarkdown')}</ListItemText>
           </MenuItem>
         ) : null}
       </Menu>

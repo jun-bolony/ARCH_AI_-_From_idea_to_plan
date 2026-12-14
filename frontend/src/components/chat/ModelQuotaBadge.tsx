@@ -32,6 +32,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Box, Chip, Popover, Typography } from '@mui/material';
 import type { ModelLimitRule } from '../../hooks/useQuotaStatus';
+import { useLanguage } from '../../context/LanguageContext';
 
 // Customize these values to adjust the quota badge text and border colors.
 const QUOTA_BADGE_TEXT_COLOR = '#ffffff';
@@ -86,6 +87,7 @@ export default function ModelQuotaBadge({
   limit,
   allQuotas,
 }: ModelQuotaBadgeProps): ReactNode {
+  const { t } = useLanguage();
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
 
   if (remaining === null || limit === null) {
@@ -120,7 +122,7 @@ export default function ModelQuotaBadge({
             borderColor: QUOTA_BADGE_BORDER_COLOR,
           },
         }}
-        aria-label={`Daily quota for ${label} (${model}): ${remaining} of ${limit.perIpMax} requests left`}
+        aria-label={t('quota.ariaLabel', { label, model, remaining, limit: limit.perIpMax })}
       />
       <Popover
         open={open}
@@ -131,7 +133,7 @@ export default function ModelQuotaBadge({
       >
         <Box sx={{ p: 2, minWidth: 280 }}>
           <Typography variant="subtitle2" sx={{ mb: 1 }}>
-            Daily request quota
+            {t('quota.dailyTitle')}
           </Typography>
           {allQuotas && allQuotas.length > 0 ? (
             allQuotas.map((entry) => (

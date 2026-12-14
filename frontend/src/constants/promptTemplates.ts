@@ -7,8 +7,8 @@
 // the JSON contract (plan / answer) intact.
 //
 // Adding a new template is a matter of appending one more entry to
-// PROMPT_TEMPLATES. The UI (SystemPromptViewer) renders every entry that
-// it finds here, so no other file needs to be touched.
+// PROMPT_TEMPLATES. User-facing template names and descriptions live in
+// the locale dictionaries; this module owns only template identity and prompts.
 //
 // Surface-level guidance only: the addendums deliberately avoid any
 // suggestion of concrete entity schemas or implementation-level field
@@ -18,8 +18,6 @@ import { ARCHITECT_SYSTEM_PROMPT } from './systemPrompt';
 
 export interface PromptTemplate {
   id: string;
-  label: string;
-  description: string;
   prompt: string;
 }
 
@@ -62,32 +60,22 @@ Risks should emphasize scope creep and time management over infrastructure conce
 export const PROMPT_TEMPLATES: PromptTemplate[] = [
   {
     id: 'universal',
-    label: 'Universal (default)',
-    description: 'Balanced prompt suitable for any project type.',
     prompt: ARCHITECT_SYSTEM_PROMPT,
   },
   {
     id: 'web',
-    label: 'Web application',
-    description: 'Optimized for SaaS, dashboards, and web services.',
     prompt: `${ARCHITECT_SYSTEM_PROMPT}${WEB_ADDENDUM}`,
   },
   {
     id: 'mobile',
-    label: 'Mobile app',
-    description: 'Optimized for iOS / Android applications.',
     prompt: `${ARCHITECT_SYSTEM_PROMPT}${MOBILE_ADDENDUM}`,
   },
   {
     id: 'ml',
-    label: 'Machine learning',
-    description: 'Optimized for ML, data pipelines, and model serving.',
     prompt: `${ARCHITECT_SYSTEM_PROMPT}${ML_ADDENDUM}`,
   },
   {
     id: 'pet',
-    label: 'Pet project',
-    description: 'Minimal stack for a small learning project.',
     prompt: `${ARCHITECT_SYSTEM_PROMPT}${PET_ADDENDUM}`,
   },
 ];

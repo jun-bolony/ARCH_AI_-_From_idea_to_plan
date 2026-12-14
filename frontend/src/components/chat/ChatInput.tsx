@@ -40,6 +40,7 @@ import SendIcon from '@mui/icons-material/Send';
 import MicNoneOutlinedIcon from '@mui/icons-material/MicNoneOutlined';
 import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined';
 import { useSpeechRecognition } from '../../hooks/useSpeechRecognition';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface ChatInputProps {
   onSend: (text: string) => void;
@@ -64,9 +65,10 @@ function ChatInput({
   onStop,
   isStreaming,
   disabled = false,
-  placeholder = 'Describe your project idea...',
+  placeholder,
   onError,
 }: ChatInputProps) {
+  const { language, t } = useLanguage();
   const [value, setValue] = useState('');
   const [interim, setInterim] = useState('');
 
@@ -94,8 +96,10 @@ function ChatInput({
   );
 
   const speech = useSpeechRecognition({
+    lang: language === 'ru' ? 'ru-RU' : 'en-US',
     onResult: handleSpeechResult,
     onError: handleSpeechError,
+    t,
   });
 
   const { isListening, isSupported } = speech;
@@ -197,17 +201,17 @@ function ChatInput({
         onChange={handleChange}
         onKeyDown={handleKeyDown}
         disabled={disabled}
-        placeholder={placeholder}
+        placeholder={placeholder ?? t('chat.inputPlaceholder')}
         variant="outlined"
       />
 
       {showStopDictation ? (
-        <Tooltip title="Stop dictation">
+        <Tooltip title={t('chat.stopDictation')}>
           <span>
             <IconButton
               color="error"
               onClick={speech.stop}
-              aria-label="Stop dictation"
+              aria-label={t('chat.stopDictation')}
               sx={{
                 mb: 0.5,
                 animation: 'dictation-pulse 1.2s ease-in-out infinite',
@@ -224,12 +228,12 @@ function ChatInput({
       ) : null}
 
       {showStreamingStop ? (
-        <Tooltip title="Stop generating">
+        <Tooltip title={t('chat.stopGenerating')}>
           <span>
             <IconButton
               color="error"
               onClick={onStop}
-              aria-label="Stop generating response"
+              aria-label={t('chat.stopGeneratingResponse')}
               sx={{ mb: 0.5 }}
             >
               <StopCircleOutlinedIcon />
@@ -239,12 +243,12 @@ function ChatInput({
       ) : null}
 
       {showMic ? (
-        <Tooltip title="Dictate your idea. Audio is processed by your browser's speech service.">
+        <Tooltip title={t('chat.dictateIdea')}>
           <span>
             <IconButton
               color="primary"
               onClick={speech.start}
-              aria-label="Start dictation"
+              aria-label={t('chat.startDictation')}
               sx={{ mb: 0.5 }}
             >
               <MicNoneOutlinedIcon />
@@ -254,13 +258,13 @@ function ChatInput({
       ) : null}
 
       {showSend ? (
-        <Tooltip title="Send message">
+        <Tooltip title={t('chat.sendMessage')}>
           <span>
             <IconButton
               color="primary"
               onClick={handleSend}
               disabled={!canSend}
-              aria-label="Send message"
+              aria-label={t('chat.sendMessage')}
               sx={{ mb: 0.5 }}
             >
               <SendIcon />

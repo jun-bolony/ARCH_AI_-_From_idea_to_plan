@@ -67,6 +67,7 @@ import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import type { NavAnchor } from '../../utils/chatNavigation';
+import { useLanguage } from '../../context/LanguageContext';
 
 // Height of the arrow row. Must match the corresponding row height in
 // SearchMatchBar so the two bars stay row-aligned.
@@ -114,6 +115,7 @@ const ChatNavRail = memo(function ChatNavRail({
   onScrollUp,
   onScrollDown,
 }: ChatNavRailProps): ReactNode {
+  const { t } = useLanguage();
   if (!visible || anchors.length === 0) {
     return null;
   }
@@ -129,7 +131,7 @@ const ChatNavRail = memo(function ChatNavRail({
     const Icon =
       direction === 'up' ? KeyboardArrowUpIcon : KeyboardArrowDownIcon;
     const label =
-      direction === 'up' ? 'Show earlier turns' : 'Show later turns';
+      direction === 'up' ? t('chat.showEarlierTurns') : t('chat.showLaterTurns');
     return (
       <IconButton
         size="small"
@@ -156,7 +158,7 @@ const ChatNavRail = memo(function ChatNavRail({
   return (
     <Box
       component="nav"
-      aria-label="Chat navigation"
+      aria-label={t('chat.navigation')}
       sx={{
         display: 'flex',
         flexDirection: 'column',
@@ -168,6 +170,9 @@ const ChatNavRail = memo(function ChatNavRail({
       {anchors.map((anchor) => {
         const isActive = anchor.id === activeId;
         const isOrphan = anchor.kind === 'orphanedAnswer';
+        const anchorLabel = isOrphan
+          ? t('navigation.orphanedAnswer', { index: anchor.orphanIndex ?? 1 })
+          : anchor.label || t('navigation.emptyRequest');
 
         return (
           <Tooltip
@@ -183,14 +188,14 @@ const ChatNavRail = memo(function ChatNavRail({
                   fontSize: 12,
                 }}
               >
-                {anchor.label}
+                {anchorLabel}
               </Box>
             }
           >
             <Box
               role="button"
               tabIndex={0}
-              aria-label={anchor.label}
+              aria-label={anchorLabel}
               aria-current={isActive ? 'true' : undefined}
               onClick={() => onNavigate(anchor.id)}
               onKeyDown={(event) => {

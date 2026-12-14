@@ -55,6 +55,7 @@ import ThumbDownOutlinedIcon from '@mui/icons-material/ThumbDownOutlined';
 import ThumbUpOutlinedIcon from '@mui/icons-material/ThumbUpOutlined';
 import type { MessageFeedback, MessageMetrics } from '../../types/chat';
 import { formatLatency } from '../../pages/chatPageHelpers';
+import { useLanguage } from '../../context/LanguageContext';
 
 const compactIconButtonSx = {
   p: '3px',
@@ -92,6 +93,7 @@ export default function MessageMetricsBar({
   onExport,
   onDelete,
 }: MessageMetricsBarProps) {
+  const { t } = useLanguage();
   // Clicking an active button clears the rating. Otherwise it sets the
   // corresponding state.
   const handleLike = (): void => {
@@ -127,11 +129,11 @@ export default function MessageMetricsBar({
           minWidth: 'max-content',
         }}
       >
-        <Tooltip title="Helpful">
+        <Tooltip title={t('metrics.helpful')}>
           <IconButton
             size="small"
             onClick={handleLike}
-            aria-label="Mark response as helpful"
+            aria-label={t('metrics.markHelpful')}
             sx={{
               ...compactIconButtonSx,
               color: feedback === 'saved' ? 'success.main' : 'inherit',
@@ -141,11 +143,11 @@ export default function MessageMetricsBar({
           </IconButton>
         </Tooltip>
 
-        <Tooltip title="Not helpful">
+        <Tooltip title={t('metrics.notHelpful')}>
           <IconButton
             size="small"
             onClick={handleDislike}
-            aria-label="Mark response as not helpful"
+            aria-label={t('metrics.markNotHelpful')}
             sx={{
               ...compactIconButtonSx,
               color: feedback === 'dismissed' ? 'error.main' : 'inherit',
@@ -175,10 +177,10 @@ export default function MessageMetricsBar({
         </Typography>
 
         <Tooltip
-          title={`Prompt: ${metrics.promptTokens} · Completion: ${metrics.completionTokens}`}
+          title={t('metrics.promptCompletion', { prompt: metrics.promptTokens, completion: metrics.completionTokens })}
         >
           <Typography variant="caption">
-            {metrics.totalTokens.toLocaleString()} tokens
+            {metrics.totalTokens.toLocaleString()} {t('metrics.tokens')}
           </Typography>
         </Tooltip>
       </Box>
@@ -196,11 +198,11 @@ export default function MessageMetricsBar({
         }}
       >
         {onCopy ? (
-          <Tooltip title="Copy as Markdown">
+          <Tooltip title={t('metrics.copyAsMarkdown')}>
             <IconButton
               size="small"
               onClick={onCopy}
-              aria-label="Copy as Markdown"
+              aria-label={t('metrics.copyAsMarkdown')}
               sx={{ ...compactIconButtonSx, color: 'inherit' }}
             >
               <ContentCopyOutlinedIcon fontSize="small" />
@@ -209,11 +211,11 @@ export default function MessageMetricsBar({
         ) : null}
 
         {onOpenDiagram ? (
-          <Tooltip title="View architecture diagram">
+          <Tooltip title={t('nav.viewArchitectureDiagram')}>
             <IconButton
               size="small"
               onClick={onOpenDiagram}
-              aria-label="View architecture diagram"
+              aria-label={t('nav.viewArchitectureDiagram')}
               sx={{ ...compactIconButtonSx, color: 'inherit' }}
             >
               <AccountTreeOutlinedIcon fontSize="small" />
@@ -225,8 +227,8 @@ export default function MessageMetricsBar({
           <Tooltip
             title={
               regenerateDisabled
-                ? 'No matching request'
-                : 'Regenerate response'
+                ? t('metrics.noMatchingRequest')
+                : t('metrics.regenerateResponse')
             }
           >
             <span>
@@ -236,8 +238,8 @@ export default function MessageMetricsBar({
                 disabled={regenerateDisabled}
                 aria-label={
                   regenerateDisabled
-                    ? 'Regenerate disabled: no matching request'
-                    : 'Regenerate response'
+                    ? t('metrics.regenerateDisabled')
+                    : t('metrics.regenerateResponse')
                 }
                 sx={{ ...compactIconButtonSx, color: 'inherit' }}
               >
@@ -248,11 +250,11 @@ export default function MessageMetricsBar({
         ) : null}
 
         {onExport ? (
-          <Tooltip title="Export this message">
+          <Tooltip title={t('metrics.exportThisMessage')}>
             <IconButton
               size="small"
               onClick={onExport}
-              aria-label="Export this message"
+              aria-label={t('metrics.exportThisMessage')}
               sx={{ ...compactIconButtonSx, color: 'inherit' }}
             >
               <DownloadOutlinedIcon fontSize="small" />
@@ -261,11 +263,11 @@ export default function MessageMetricsBar({
         ) : null}
 
         {onDelete ? (
-          <Tooltip title="Delete message">
+          <Tooltip title={t('chat.deleteMessage')}>
             <IconButton
               size="small"
               onClick={onDelete}
-              aria-label="Delete message"
+              aria-label={t('chat.deleteMessage')}
               sx={{ ...compactIconButtonSx, color: 'inherit' }}
             >
               <DeleteOutlinedIcon fontSize="small" />
