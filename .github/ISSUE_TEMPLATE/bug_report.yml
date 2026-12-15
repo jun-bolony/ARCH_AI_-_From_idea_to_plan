@@ -1,0 +1,109 @@
+name: "Bug Report"
+description: "Report a reproducible problem in AI Project Architect."
+title: "[Bug]: "
+labels: ["bug", "triage"]
+assignees:
+  - jun-bolony
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem.
+        Please check whether a similar issue already exists before submitting.
+
+  - type: input
+    id: contact
+    attributes:
+      label: Contact Details
+      description: How can we reach you if we need more information?
+      placeholder: "ex. email@example.com"
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the Bug
+      description: Provide a clear and concise description of the problem.
+      placeholder: What went wrong?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: List the steps needed to reproduce the behavior.
+      placeholder: |
+        1. Open the application.
+        2. Navigate to the relevant feature.
+        3. Perform the action.
+        4. Observe the problem.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: Describe what you expected to happen.
+      placeholder: What should have happened?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: Describe what actually happened.
+      placeholder: What happened instead?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: version
+    attributes:
+      label: Application Version
+      description: Which version of AI Project Architect are you using?
+      options:
+        - Latest release
+        - Previous release
+        - Development / Preview
+        - Older / Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Browser / Environment
+      description: Where did you encounter the problem?
+      multiple: true
+      options:
+        - Chrome
+        - Firefox
+        - Safari
+        - Edge
+        - Mobile (iOS)
+        - Mobile (Android)
+        - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs
+      description: Paste relevant console errors, network responses, or server logs.
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots / Screen Recordings
+      description: Attach screenshots or provide a link if they help explain the problem.
+      placeholder: Drag and drop images here or paste a link.
+    validations:
+      required: false

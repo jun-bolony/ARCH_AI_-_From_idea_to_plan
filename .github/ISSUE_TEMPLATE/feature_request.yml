@@ -1,0 +1,48 @@
+name: "Feature Request"
+description: "Suggest an improvement or new capability for AI Project Architect."
+title: "[Feature]: "
+labels: ["enhancement"]
+assignees:
+  - jun-bolony
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to suggest an improvement.
+        Please check whether a similar request already exists before submitting.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: Is your feature request related to a problem? Describe it clearly.
+      placeholder: What problem or limitation would this feature address?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior or capability you would like to see.
+      placeholder: What should the application do?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Describe any alternative solutions or features you have considered.
+      placeholder: What alternatives have you considered?
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Add relevant context, examples, links, or screenshots.
+      placeholder: Add any additional information that may help evaluate the request.
+    validations:
+      required: false

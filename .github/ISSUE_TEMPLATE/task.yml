@@ -1,0 +1,41 @@
+name: "Task / Chore"
+description: "Track technical tasks, maintenance, documentation, or technical debt."
+title: "[Task]: "
+labels: ["task"]
+assignees:
+  - jun-bolony
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template for implementation tasks, refactoring, maintenance, documentation updates, or technical debt.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Task Description
+      description: Explain what needs to be done and why.
+      placeholder: Describe the task in detail.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: List the conditions that must be met for this task to be considered complete.
+      placeholder: |
+        - [ ] Criterion 1
+        - [ ] Criterion 2
+        - [ ] Criterion 3
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Add relevant technical context, links, dependencies, or references.
+      placeholder: Add any additional information that may help implement the task.
+    validations:
+      required: false
