@@ -1,6 +1,8 @@
 # AI Project Architect (ARCH)
 
 **AI-powered project architecture planning and documentation with multi-provider LLM support.**
+
+---
 <img width="1280" height="644" alt="ezgif com-optimize" src="https://github.com/user-attachments/assets/ea7593d7-60d1-49e2-a1e3-92ffb5bc8aaa" />
 
 ---
@@ -10,6 +12,10 @@
 AI Project Architect (ARCH) helps users turn project requirements into structured architecture plans and technical documentation. It provides a chat-based workflow for generating, reviewing, comparing, and exporting project plans.
 
 The application supports multiple AI providers and keeps chat sessions in the browser rather than storing user sessions in a server-side database.
+
+---
+<img width="400" height="776" alt="ezgif com-optimize (1)" src="https://github.com/user-attachments/assets/3a8b52fc-6e4a-4da0-8431-0d7c004dbf91" />
+
 
 ## Key Features
 
