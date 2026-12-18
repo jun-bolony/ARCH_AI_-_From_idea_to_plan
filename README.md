@@ -1,6 +1,7 @@
 # AI Project Architect (ARCH)
 
 **AI-powered project architecture planning and documentation with multi-provider LLM support.**
+<img width="1280" height="644" alt="ezgif com-optimize" src="https://github.com/user-attachments/assets/ea7593d7-60d1-49e2-a1e3-92ffb5bc8aaa" />
 
 ---
 
