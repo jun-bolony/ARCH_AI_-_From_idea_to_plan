@@ -14,7 +14,7 @@ AI Project Architect (ARCH) helps users turn project requirements into structure
 The application supports multiple AI providers and keeps chat sessions in the browser rather than storing user sessions in a server-side database.
 
 ---
-<img width="400" height="776" alt="ezgif com-optimize (1)" src="https://github.com/user-attachments/assets/3a8b52fc-6e4a-4da0-8431-0d7c004dbf91" />
+<img width="200" height="330" alt="ezgif com-optimize (1)" src="https://github.com/user-attachments/assets/3a8b52fc-6e4a-4da0-8431-0d7c004dbf91" />
 
 
 ## Key Features
